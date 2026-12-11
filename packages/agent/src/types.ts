@@ -510,6 +510,12 @@ export interface ProviderWiring {
   autoModel: boolean;
   /** Account apps, plugins and MCP servers, Executor included, can be wired. */
   externalTools: boolean;
+  /**
+   * Whether external tools stay usable and keep their tokens out of a run
+   * inside the bwrap view. False (Codex: tokens ride the child env, the view
+   * reaches only the provider) drops them from such a run. Absent means true.
+   */
+  externalToolsInView?: boolean;
   /** The chat-scoped `group_memory` stdio MCP server can be wired. */
   groupMemory: boolean;
   /** The sandbox postures it can enforce for a run. */

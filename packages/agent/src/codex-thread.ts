@@ -37,6 +37,8 @@ export const CODEX_CAPABILITIES = {
   compaction: true,
   cost: false,
   externalTools: true,
+  // MCP bearer tokens ride the child env, and the view reaches only OpenAI.
+  externalToolsInView: false,
   groupMemory: true,
   planMode: true,
   // Codex enforces every posture with its own sandbox, inside the bwrap view

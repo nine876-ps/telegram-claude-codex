@@ -25,7 +25,10 @@ export const narrowAccess = (
   const sandbox = narrowSandbox(access.sandbox, caps.postures);
   return {
     ...access,
-    externalTools: access.externalTools && caps.externalTools,
+    externalTools:
+      access.externalTools &&
+      caps.externalTools &&
+      (caps.externalToolsInView !== false || !runsInView(sandbox)),
     groupMemory: caps.groupMemory ? access.groupMemory : "none",
     persistSession:
       access.persistSession && (caps.sessionsInView || !runsInView(sandbox)),
