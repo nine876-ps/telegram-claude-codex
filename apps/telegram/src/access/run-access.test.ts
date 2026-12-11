@@ -59,6 +59,33 @@ describe("group runs", () => {
     }
   });
 
+  test("the owner gets Executor in a group listed for owner tools, read-only still", () => {
+    const decision = runAccessFor({
+      ownerTools: true,
+      surface: "group",
+      tier: "owner",
+    });
+    expect(decision.agent.externalTools).toBe(true);
+    expect(decision.agent.sandbox).toBe("read-only");
+    expect(decision.agent.telegramAccount).toBe(false);
+    expect(decision.agent.adminScripts).toBe(false);
+    expect(decision.agent.groupMemory).toBe("current");
+    expect(decision.agent.persistSession).toBe(false);
+    expect(decision.agent.modelClass).toBe("main");
+    expect(decision.scratch).toBe("chat");
+  });
+
+  test("no one but the owner gets Executor in a listed group", () => {
+    for (const tier of ["executor", "member", "guest"] as const) {
+      const decision = runAccessFor({
+        ownerTools: true,
+        surface: "group",
+        tier,
+      });
+      expect(decision.agent.externalTools).toBe(false);
+    }
+  });
+
   test("the owner's workspace keeps filesystem access but no external tools", () => {
     const decision = decide("owner", "workspace");
     expect(decision.agent.sandbox).toBe("danger-full-access");

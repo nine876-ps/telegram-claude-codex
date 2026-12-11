@@ -4,6 +4,11 @@ import type { Surface, Tier } from "./tier";
 
 /** Who is talking and where, as resolved once per update by the middleware. */
 export interface AccessInfo {
+  /**
+   * The owner wrote this in a group listed in `owner_tools_group_ids`: their
+   * runs there get Executor on top of the group's light profile.
+   */
+  ownerTools?: boolean;
   surface: Surface;
   tier: Tier;
 }

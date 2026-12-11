@@ -95,6 +95,9 @@ export const SETTING_KEYS = [
   // The provider the owner chose for their own private chat; unset means the
   // detected default. Only `/provider` writes it.
   "owner_provider",
+  // Comma-separated group ids where the owner's own runs get Executor on top
+  // of the group's light profile (`run-access.ts`). Set by hand with sqlite.
+  "owner_tools_group_ids",
   "persona_gender",
   // The last few pi models picked with `/model`, newest first, as a JSON
   // array of `provider/id`; written by the bot, offered back in `/model`.

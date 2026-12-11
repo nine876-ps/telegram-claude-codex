@@ -44,6 +44,14 @@ const trustedGroupIds = async () =>
     read: async () => await getSetting("trusted_group_ids"),
   });
 
+/** Groups where the owner's own runs get Executor; none on a failed read. */
+const ownerToolsGroupIds = async () =>
+  await failClosed({
+    fallback: undefined,
+    label: "Owner tools groups read failed, none granted",
+    read: async () => await getSetting("owner_tools_group_ids"),
+  });
+
 /**
  * The owner's guest switch. A failed read shuts guests out like the rest of
  * this boundary; a guest let in costs tokens, one shut out costs nothing.
@@ -165,6 +173,8 @@ export const installAccessPipeline = (
         })
           ? "present"
           : await ownerPresence(chatId),
+      ownerToolsGroup: async (chatId) =>
+        isTrustedGroup({ chatId, storedIds: await ownerToolsGroupIds() }),
       workspaceChatId: workspaceOrNone,
     })
   );

@@ -65,6 +65,8 @@ export interface AccessDeps {
   lookupTier: (userId: number) => Promise<StoredTier | undefined>;
   ownerId: number;
   ownerPresence: (chatId: number) => Promise<Presence>;
+  /** Whether the owner's runs in this group get Executor. */
+  ownerToolsGroup?: (chatId: number) => Promise<boolean>;
   workspaceChatId: () => Promise<number | undefined>;
 }
 
@@ -102,7 +104,12 @@ export const createAccessMiddleware =
         userId: from.id,
       }),
     };
-    ctx.access = info;
+    const ownerTools =
+      info.surface === "group" &&
+      info.tier === "owner" &&
+      deps.ownerToolsGroup !== undefined &&
+      (await deps.ownerToolsGroup(chat.id));
+    ctx.access = ownerTools ? { ...info, ownerTools } : info;
     const presence =
       info.surface === "group"
         ? await deps.ownerPresence(chat.id)

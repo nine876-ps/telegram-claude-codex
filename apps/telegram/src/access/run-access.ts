@@ -31,6 +31,23 @@ const GROUP_DECISION = {
 } as const satisfies AccessDecision;
 
 /**
+ * The owner in a group they listed in `owner_tools_group_ids`: the group's
+ * light, read-only profile plus Executor (wired through the bot's MCP proxy,
+ * so the token never enters the sandbox) on the main model. No machine, no
+ * Telegram account, no admin scripts, no kept session.
+ */
+const OWNER_TOOLS_GROUP_DECISION = {
+  agent: {
+    ...LIGHT_ACCESS,
+    externalTools: true,
+    modelClass: "main",
+    priority: "normal",
+  },
+  forceQuiet: true,
+  scratch: "chat",
+} as const satisfies AccessDecision;
+
+/**
  * A tier-1 user is an administrator: the owner's execution profile and the
  * bot's administration (access, the bot's identity, its code and updates),
  * without owner identity: the machine, project directory, Executor,
@@ -203,11 +220,14 @@ const withoutExternalTools = (decision: AccessDecision): AccessDecision => ({
  * operators choose with /model; groups, guests and members run on the light one.
  */
 export const runAccessFor = (input: {
+  ownerTools?: boolean;
   surface: Surface;
   tier: Tier;
 }): AccessDecision => {
   if (input.surface === "group") {
-    return GROUP_DECISION;
+    return input.ownerTools === true && input.tier === "owner"
+      ? OWNER_TOOLS_GROUP_DECISION
+      : GROUP_DECISION;
   }
   const decision = (() => {
     switch (input.tier) {

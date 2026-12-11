@@ -85,6 +85,41 @@ const makeDeps = (input: {
 };
 
 describe("createAccessMiddleware", () => {
+  test("only the owner is marked for tools in a listed group", async () => {
+    const groupId = -100;
+    for (const [userId, expected] of [
+      [OWNER_ID, true],
+      [OWNER_ID + 1, undefined],
+    ] as const) {
+      const { ctx } = makeCtx({ chatId: groupId, chatType: "group", userId });
+      const { deps } = makeDeps({});
+      await createAccessMiddleware({
+        ...deps,
+        ownerToolsGroup: async (chatId) =>
+          await Promise.resolve(chatId === groupId),
+      })(ctx, async () => {
+        await Promise.resolve();
+      });
+      expect(ctx.access?.ownerTools).toBe(expected);
+    }
+  });
+
+  test("an unlisted group marks no one for tools", async () => {
+    const { ctx } = makeCtx({
+      chatId: -200,
+      chatType: "group",
+      userId: OWNER_ID,
+    });
+    const { deps } = makeDeps({});
+    await createAccessMiddleware({
+      ...deps,
+      ownerToolsGroup: async () => await Promise.resolve(false),
+    })(ctx, async () => {
+      await Promise.resolve();
+    });
+    expect(ctx.access).toEqual({ surface: "group", tier: "owner" });
+  });
+
   test("attaches tier and surface, then proceeds", async () => {
     const { ctx } = makeCtx({
       chatId: OWNER_ID,
