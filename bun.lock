@@ -18,6 +18,20 @@
         "ultracite": "7.10.8",
       },
     },
+    "apps/slack": {
+      "name": "slack",
+      "version": "0.0.1",
+      "dependencies": {
+        "@effect/platform-bun": "4.0.0",
+        "@workspace/api": "workspace:*",
+        "@workspace/core": "workspace:*",
+        "@workspace/env": "workspace:*",
+        "effect": "4.0.0",
+      },
+      "devDependencies": {
+        "@workspace/typescript-config": "workspace:*",
+      },
+    },
     "apps/telegram": {
       "name": "telegram",
       "version": "0.0.1",
@@ -1485,6 +1499,8 @@
     "signal-exit": ["signal-exit@4.1.0", "", {}, "sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw=="],
 
     "sisteransi": ["sisteransi@1.0.5", "", {}, "sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg=="],
+
+    "slack": ["slack@workspace:apps/slack"],
 
     "slice-ansi": ["slice-ansi@9.0.0", "", { "dependencies": { "ansi-styles": "^6.2.3", "is-fullwidth-code-point": "^5.1.0" } }, "sha512-SO/3iYL5S3W57LLEniscOGPZgOqZUPCx6d3dB+52B80yJ0XstzsC/eV8gnA4tM3MHDrKz+OCFSLNjswdSC+/bA=="],
 

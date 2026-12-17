@@ -70,12 +70,14 @@ export default defineConfig({
     },
     {
       files: [
+        "apps/slack/**/*.ts",
         "apps/telegram/**/*.ts",
         "packages/agent/**/*.ts",
         "packages/api/**/*.ts",
         "packages/core/**/*.ts",
         "packages/db/**/*.ts",
         "packages/env/src/bot.ts",
+        "packages/env/src/slack.ts",
       ],
       rules: {
         // `Effect.gen(function* () {})` is the idiomatic form; naming the

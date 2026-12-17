@@ -1,0 +1,38 @@
+; systemd **user** unit for the Slack front door (apps/slack). A template: copy
+; it, do not symlink it. See docs/slack.md.
+;
+;   cp deploy/slack.service ~/.config/systemd/user/slack.service
+;   ${EDITOR:-nano} ~/.config/systemd/user/slack.service   # WorkingDirectory, EnvironmentFile, ExecStart
+;   systemctl --user daemon-reload
+;   systemctl --user enable --now slack
+;
+; It runs beside bot.service and reaches the bot only through its HTTP API, so
+; the bot needs API_ENABLED=true and a key from /apikeys. It needs no public
+; URL: Socket Mode dials out to Slack.
+;
+; One unit serves one Slack workspace. For a second workspace, copy this file
+; under another name with its own EnvironmentFile.
+;
+; Logs: `journalctl --user -u slack -f`.
+
+[Unit]
+Description=Slack front door for the Telegram bot (Socket Mode)
+After=bot.service
+StartLimitBurst=3
+StartLimitIntervalSec=120
+
+[Service]
+Type=simple
+WorkingDirectory=/home/bot/workspace/owner-telegram-bot
+; Secrets live here, never in the unit: SLACK_APP_TOKEN, SLACK_BOT_TOKEN,
+; SLACK_USER_ID, BOT_API_KEY, and the optional SLACK_PROMPT_NOTE, BOT_API_URL,
+; SLACK_POLL_SECONDS. Values here win over the repo's .env, which is read too.
+; Keep the file out of the repo and readable by you only (chmod 600).
+EnvironmentFile=%h/.config/slack.env
+; bot.service installs dependencies before every start; this unit reuses them.
+ExecStart=/usr/local/bin/bun run apps/slack/src/index.ts
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

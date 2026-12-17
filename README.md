@@ -68,6 +68,7 @@ The bot speaks English by default. To switch to Russian, use `/settings`.
 | Automatic model routing, smarter group replies | `TYPESAFE_API_KEY` |
 | Act as your Telegram account | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, then `/login`. See [docs/telegram-account.md](docs/telegram-account.md) |
 | HTTP API | `API_ENABLED=true`, a reverse proxy with HTTPS, keys from `/apikeys`. See [docs/http-api.md](docs/http-api.md) |
+| Slack | A Slack app in Socket Mode, the HTTP API and `deploy/slack.service`. See [docs/slack.md](docs/slack.md) |
 
 ## Operating
 
@@ -103,6 +104,7 @@ Every check must pass before a commit. The code layout is in `AGENTS.md`.
 | [access.md](docs/access.md) | tiers, groups, sandbox, forum workspace |
 | [telegram-account.md](docs/telegram-account.md) | acting as your Telegram account |
 | [http-api.md](docs/http-api.md) | keys, endpoints, limits |
+| [slack.md](docs/slack.md) | talking to the bot from Slack |
 | [operations.md](docs/operations.md) | `.data/`, service unit, backups, logs |
 
 ## License

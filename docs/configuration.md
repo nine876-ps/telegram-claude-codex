@@ -82,6 +82,19 @@ Without the key, a new conversation uses Terra at medium effort, and the helper 
 | `API_PORT` | `8787` | Port on `127.0.0.1`. Put a reverse proxy in front for the internet. |
 | `API_PUBLIC_URL` | `http://127.0.0.1:<API_PORT>` | Address clients use through your proxy. When set, the bot trusts `X-Forwarded-For` for the client address. |
 
+## Slack
+
+The Slack app (`apps/slack`) is a separate process with its own variables, usually in its own env file. See [Slack](slack.md#variables).
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN` | required | App-level token (`xapp-…`) and bot token (`xoxb-…`). |
+| `SLACK_USER_ID` | required | Your Slack member id. The only person answered. |
+| `BOT_API_KEY` | required | A key from `/apikeys`. |
+| `BOT_API_URL` | `http://127.0.0.1:8787` | The bot's HTTP API. |
+| `SLACK_PROMPT_NOTE` | unset | Added to every prompt from Slack. `{channel}` is the channel id. |
+| `SLACK_POLL_SECONDS` | `15` | Mention fallback interval. `0` turns it off. |
+
 ## Logging
 
 | Variable | Default | What it does |
