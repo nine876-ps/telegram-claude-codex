@@ -136,7 +136,10 @@ export const createAccessMiddleware =
       return;
     }
     if (info.surface === "group") {
-      ctx.access = { ...info, groupAccess: await deps.groupAccess(chat.id) };
+      const groupAccess = await deps.groupAccess(chat.id);
+      ctx.access = ownerTools
+        ? { ...info, groupAccess, ownerTools }
+        : { ...info, groupAccess };
     }
     await proceed();
   };

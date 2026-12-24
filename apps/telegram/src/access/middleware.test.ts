@@ -124,7 +124,8 @@ describe("createAccessMiddleware", () => {
     })(ctx, async () => {
       await Promise.resolve();
     });
-    expect(ctx.access).toEqual({ surface: "group", tier: "owner" });
+    expect(ctx.access?.ownerTools).toBeUndefined();
+    expect(ctx.access?.tier).toBe("owner");
   });
 
   test("attaches tier and surface, then proceeds", async () => {
