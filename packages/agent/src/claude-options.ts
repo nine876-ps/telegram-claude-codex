@@ -11,13 +11,16 @@ import {
   settingsText,
 } from "./claude-denies";
 import { claudeEffort, claudeModelRow } from "./claude-models";
+import { claudeOwnMcpServers } from "./claude-own-mcp";
 import type { ClaudeSandbox } from "./claude-sandbox";
 import { claudeIsolation, inertCommand, inertPrompt } from "./claude-sdk";
 import { nativeSetupOf } from "./native-setup";
+import { TASK_OWN_MCP } from "./provider-settings";
 import type { OwnerSettings } from "./provider-settings";
 import type { NativeRules } from "./rules-prompt";
 import { runEnv } from "./run-env";
 import { buildRunPrompt, MEMORY_FILE } from "./run-prompt";
+import type { PromptContext } from "./run-prompt";
 import { credentialViewPostures } from "./sandbox/host";
 import { claudeConfigDir } from "./state-roots";
 import { AUTO_MODEL, DEFAULT_MODEL } from "./types";
@@ -78,14 +81,6 @@ export const claudeWaits = (opts: RunOptions) =>
   opts.access.sandbox === "danger-full-access";
 
 /**
- * What a run that waits is told about `ScheduleWakeup`: the wake-up belongs
- * to this conversation, so it is for the run's own work, never the user's
- * reminder.
- */
-const WAKEUP_PROMPT =
-  "ScheduleWakeup is only for checking back on your own work in this conversation. Anything the user wants to be reminded of goes through the bot's reminders.";
-
-/**
  * What a run loads of the account's own setup (`nativeSetupOf`): only a
  * full run does. The owner's settings are absent for a helper turn.
  */
@@ -119,6 +114,14 @@ export const claudeWakes = (opts: RunOptions, owner?: OwnerSettings) =>
       .flatMap((file) => denyRules(settingsText(file)))
       .some((rule) => deniesTool(rule, "ScheduleWakeup"))
   );
+
+/**
+ * Whether a run starts the account's own MCP servers: with the own setup,
+ * and a recurring task only when the owner asked (`taskOwnMcp`).
+ */
+const claudeStartsOwnMcp = (opts: RunOptions, owner?: OwnerSettings) =>
+  claudeNative(opts, owner)?.setup === true &&
+  (opts.recurringTask !== true || owner?.[TASK_OWN_MCP] === true);
 
 /**
  * Whether a full run's Claude keeps its auto memory: on unless the owner
@@ -176,20 +179,16 @@ const claudeRules = (
  */
 export const claudePrompt = (
   opts: RunOptions,
-  ctx: Pick<RunContext, "ownerSettings" | "telegramAccount">
+  ctx: PromptContext & Pick<RunContext, "ownerSettings">
 ) => {
   const { request, routing, system } = buildRunPrompt(opts, ctx, {
     native: claudeRules(opts, ctx.ownerSettings),
-    skillsListed: true,
     userRules: path.join(claudeConfigDir(), "CLAUDE.md"),
   });
   const prompt = [routing, request].filter((part) => part.length > 0);
   return {
     prompt: claudeInert(opts)(prompt.join("\n\n")),
-    system: [
-      ...system,
-      ...(claudeWakes(opts, ctx.ownerSettings) ? [WAKEUP_PROMPT] : []),
-    ].join("\n\n"),
+    system: system.join("\n\n"),
   };
 };
 
@@ -199,6 +198,9 @@ export const claudePrompt = (
  * the posture (the bwrap view, or the whole machine for full access). A run
  * that waits for background work hears every main-thread `Stop` through
  * `onStop`: the hook lists what is still pending just before each result.
+ * A run with the account's own setup gets its MCP servers too (a recurring
+ * task's only on the owner's say); the bot's win on the same name, since they
+ * carry the bot's keys and gates.
  */
 export const claudeRunOptions = (input: {
   abortController: AbortController;
@@ -215,6 +217,9 @@ export const claudeRunOptions = (input: {
   const row = claudeModelRow(model);
   const waits = claudeWaits(input.opts);
   const native = claudeNative(input.opts, input.owner);
+  const ownMcpServers = claudeStartsOwnMcp(input.opts, input.owner)
+    ? claudeOwnMcpServers(input.opts.projectDir)
+    : undefined;
   const options: Options = {
     ...claudeIsolation(access.sandbox, {
       native,
@@ -235,7 +240,7 @@ export const claudeRunOptions = (input: {
       DISABLE_AUTOUPDATER: "1",
     },
     includePartialMessages: false,
-    mcpServers: input.mcpServers,
+    mcpServers: { ...ownMcpServers, ...input.mcpServers },
     permissionMode: "bypassPermissions",
     // A run that waits keeps its session, so a restart can resume it; the
     // host drops a fresh task fire's transcript at its end.

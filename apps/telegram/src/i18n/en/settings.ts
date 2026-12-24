@@ -100,6 +100,11 @@ export const settings = {
           : `${name}: settings changed: ${changed}`,
       title: "Settings",
     },
+    minModel: {
+      hint: "Minimum model: the weakest one the automatic model choice takes. Luna is Haiku on Claude and GPT Luna on Codex, Terra is Sonnet and GPT Terra, Sol is Opus and GPT Sol. A model a person picks (/model, My settings, a task's own model) is never raised. Does not apply on pi: it has no automatic choice.",
+      label: "Minimum model",
+      values: { luna: "Luna", sol: "Sol", terra: "Terra" },
+    },
     notOwner: "Only the owner and executors can change the settings.",
     off: "off",
     on: "on",
@@ -129,7 +134,7 @@ export const settings = {
           label: "Claude memory",
         },
         nativeSetup: {
-          hint: "Own Claude setup: for you and executors, Claude Code starts as in your terminal, reading ~/.claude/settings.json and the project's settings, CLAUDE.md, your skills and hooks. When off, it gets only what the bot gives it, and the bot passes AGENTS.md and ~/.claude/CLAUDE.md itself. Always off in groups and for guests. Fully applies from a new conversation (/new).",
+          hint: "Own Claude setup: for you and executors, Claude Code starts as in your terminal, reading ~/.claude/settings.json and the project's settings, CLAUDE.md, your skills, hooks and MCP servers. When off, it gets only what the bot gives it, and the bot passes AGENTS.md and ~/.claude/CLAUDE.md itself. Always off in groups and for guests. Fully applies from a new conversation (/new).",
           label: "Own Claude setup",
         },
         outputStyle: {
@@ -150,6 +155,10 @@ export const settings = {
           hint: "Subagent cache: the same for subagents, background work and helper requests.",
           label: "Subagent cache",
           values: { "1h": "1 hour", "5m": "5 minutes" },
+        },
+        taskOwnMcp: {
+          hint: "MCP in tasks: whether recurring tasks on Claude start your own MCP servers (the ones you added with claude mcp add). Off by default: they start again for every fire and can take hundreds of megabytes. The bot's own servers, such as Executor, stay. Needs Own Claude setup. Conversations always start them, a task that routes into a conversation too.",
+          label: "MCP in tasks",
         },
       },
       codex: {
@@ -177,6 +186,10 @@ export const settings = {
           hint: "Codex memory: Codex's built-in memory, which draws what matters from past conversations and uses it in new ones, when ~/.codex/config.toml turns it on (features.memories). Shared by you and executors. When off, the bot turns it off for your and executors' conversations even if it is on there. A rule you ask me to remember goes into AGENTS.md on Codex either way.",
           label: "Codex memory",
         },
+        skillDescriptions: {
+          hint: "Skill descriptions: whether the Codex model sees what each skill is for, or only its name. With descriptions it picks skills more accurately, at a slightly larger context. Codex only: Claude and pi always show descriptions. Applies to every conversation, groups and guests too.",
+          label: "Skill descriptions",
+        },
       },
       hint: "How Claude Code, Codex and pi work. Own setup and memory apply only to you and executors; the rest to groups and guests as well. A change applies from the next answer. The model and depth are set in My settings, /model and /effort.",
       locked:
@@ -203,7 +216,7 @@ export const settings = {
     },
     readFailed: "I could not read the settings. Try again later.",
     runLimit: {
-      hint: 'Tasks at once: how many answers I work on at the same time across every chat. When there is no room, a new request gets "I am busy right now". Lowering it never stops work already running. Conversations and scheduled task runs waiting on background work are not counted here.',
+      hint: 'Tasks at once: how many answers I work on at the same time across every chat. When there is no room, a new request gets "I am busy right now", and a scheduled task run waits, unless the task writes into a chat\'s conversation. Lowering it never stops work already running. Conversations and scheduled task runs waiting on background work are not counted here.',
       label: "Tasks at once",
     },
     sections: {

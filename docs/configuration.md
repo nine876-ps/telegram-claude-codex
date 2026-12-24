@@ -45,7 +45,7 @@ The bot hides a tier your account does not offer. For example, a ChatGPT Go logi
 | --- | --- | --- |
 | `DEFAULT_TZ` | `Europe/Sofia` | IANA zone for new reminders. An unknown zone stops the bot. `/settings` → Time zone overrides it. |
 | `MAX_CONCURRENT_RUNS` | `4` | Runs at once. `/settings` → Tasks at once overrides it. |
-| `MAX_BACKGROUND_RUNS` | `20` | Conversations that may wait on background work at once. Each waiting Claude process holds about 150–250 MB. |
+| `MAX_BACKGROUND_RUNS` | `3` | Conversations that may wait on background work at once. Each one keeps its Claude process: about 110 MB, or about 325 MB with the account's MCP servers. Past the limit, a conversation does not wait and the bot says so. |
 
 ## Executor
 
@@ -55,7 +55,7 @@ The bot hides a tier your account does not offer. For example, a ChatGPT Go logi
 | `EXECUTOR_API_KEY` | unset | A v1 API key, or a v2 personal access token (`exp_…`). |
 | `EXECUTOR_VERSION` | `v2` for `mcp.executor.sh`, else `v1` | Set it for a self-hosted Executor. |
 
-Executor needs both the URL and the key.
+Executor needs both the URL and the key. A run that gets Executor is told to search it for a service's tool before it calls the service directly.
 
 **Use your own Executor values.** A run reaches everything the key's organisation connected (Notion, GitHub, Vercel…). Mint a key for this machine. Never copy the pair from another `.env`.
 

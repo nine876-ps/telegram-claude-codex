@@ -1,6 +1,6 @@
 import { LIGHT_ACCESS, OWNER_ACCESS } from "@workspace/agent/types";
 import type { RunAccess } from "@workspace/agent/types";
-import type { TaskAuthor, TaskStamp } from "@workspace/db";
+import type { GroupAccess, TaskAuthor, TaskStamp } from "@workspace/db";
 
 import type { Surface, Tier } from "./tier";
 
@@ -63,6 +63,28 @@ const EXECUTOR_DECISION = {
     workspaceMemory: "executor",
   },
   forceQuiet: false,
+  scratch: false,
+} as const satisfies AccessDecision;
+
+/**
+ * A group the owner raised to `executor`: every run there, whoever sent it,
+ * gets the executor's machine, model, provider and workspace rules, working
+ * where an executor does (the projects directory), never inside the bot repo
+ * where the group's files are kept. Group rules still hold: no external
+ * tools, no Telegram account, no bot administration, only this chat's
+ * memory, quiet rendering and no kept session. The shell reaches all of it
+ * anyway: these gates guard honest runs only.
+ */
+const EXECUTOR_GROUP_DECISION = {
+  agent: {
+    ...EXECUTOR_DECISION.agent,
+    adminScripts: false,
+    externalTools: false,
+    groupMemory: "current",
+    persistSession: false,
+    telegramAccount: false,
+  },
+  forceQuiet: true,
   scratch: false,
 } as const satisfies AccessDecision;
 
@@ -209,8 +231,10 @@ const withoutExternalTools = (decision: AccessDecision): AccessDecision => ({
 /**
  * Resolve the privileges of a run.
  *
- * Two rules, in this order. A group is always lightweight, for everyone
- * including the owner: no writes, no external tools, no session kept. The
+ * Two rules, in this order. A group is lightweight by default, for everyone
+ * including the owner: no writes, no external tools, no session kept. A
+ * group the owner raised to `executor` gives every sender there the
+ * executor's machine, still without external tools or a kept session. The
  * workspace forum keeps its normal filesystem posture but receives no account
  * apps, plugins or inherited MCP servers. Ordinary groups receive only the
  * current-chat memory server. Account tools, the owner's Telegram account
@@ -221,12 +245,16 @@ const withoutExternalTools = (decision: AccessDecision): AccessDecision => ({
  */
 export const runAccessFor = (input: {
   ownerTools?: boolean;
+  groupAccess?: GroupAccess;
   surface: Surface;
   tier: Tier;
 }): AccessDecision => {
   if (input.surface === "group") {
-    return input.ownerTools === true && input.tier === "owner"
-      ? OWNER_TOOLS_GROUP_DECISION
+    if (input.ownerTools === true && input.tier === "owner") {
+      return OWNER_TOOLS_GROUP_DECISION;
+    }
+    return input.groupAccess === "executor"
+      ? EXECUTOR_GROUP_DECISION
       : GROUP_DECISION;
   }
   const decision = (() => {

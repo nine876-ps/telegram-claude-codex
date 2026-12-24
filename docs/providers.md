@@ -31,7 +31,7 @@ The sandbox view keeps Claude's credentials file, and a member's shell can read 
 
 ## Your own setup in Claude and Codex runs
 
-Your and executors' runs outside the workspace forum start Claude Code with your user, project and local settings: `CLAUDE.md` files, your skills, enabled plugins, hooks and auto memory, as in a terminal on the server. The bot adds its own skills and MCP servers. Your own MCP servers and claude.ai connectors stay off, so they cannot replace the bot's. Codex already reads `config.toml`, `AGENTS.md`, skills, hooks, plugins and memories.
+Your and executors' runs outside the workspace forum start Claude Code with your user, project and local settings: `CLAUDE.md` files, your skills, enabled plugins, hooks and auto memory, as in a terminal on the server. The MCP servers you added with `claude mcp add` load too, for all projects (`--scope user`) or for the one the run works in. Recurring tasks leave them out unless you turn on MCP in tasks. A repo's `.mcp.json` does not, because a terminal asks before it starts those. The bot adds its own skills and MCP servers, and its server wins when yours has the same name (`executor`). claude.ai connectors stay off. Codex already reads `config.toml`, `AGENTS.md`, skills, hooks, plugins and memories.
 
 Own Claude setup, Claude memory and Codex memory in `/settings` → Providers turn this off. Groups, guests, members and Business replies never load any of it.
 
@@ -166,24 +166,24 @@ pi runs models from OpenRouter, any OpenAI-compatible endpoint, or a provider pi
 
 ### Install
 
-Install pi as the service account with pi's managed installer. Keep it at 1.6.x; the bot warns at boot about any other minor. The installer and `pi update --self` take the latest release and delete older ones.
+Install pi as the service account with pi's managed installer. Keep it at 1.10.x; the bot warns at boot about any other minor. The installer and `pi update --self` take the latest release and delete older ones.
 
-To install exactly 1.6.0 next to what you have, run this as the service account:
+To install exactly 1.10.0 next to what you have, run this as the service account:
 
 ```sh
 N=${XDG_DATA_HOME:-$HOME/.local/share}/pi-node/current/bin; [ -x "$N/node" ] && export PATH="$N:$PATH"
-R=~/.pi/agent/install/releases/1.6.0
+R=~/.pi/agent/install/releases/1.10.0
 mkdir -p "$R" && cd "$R" &&
-  curl -fsSL https://pi.dev/api/installer/releases/1.6.0/package.json -o package.json &&
-  curl -fsSL https://pi.dev/api/installer/releases/1.6.0/package-lock.json -o package-lock.json &&
+  curl -fsSL https://pi.dev/api/installer/releases/1.10.0/package.json -o package.json &&
+  curl -fsSL https://pi.dev/api/installer/releases/1.10.0/package-lock.json -o package-lock.json &&
   npm ci --ignore-scripts --min-release-age=0 --omit=dev --include=optional --no-fund --no-audit &&
-  [ "$(./node_modules/.bin/pi --version)" = 1.6.0 ] &&
-  printf '1.6.0\n' > ~/.pi/agent/install/current-version.tmp &&
+  [ "$(./node_modules/.bin/pi --version)" = 1.10.0 ] &&
+  printf '1.10.0\n' > ~/.pi/agent/install/current-version.tmp &&
   mv ~/.pi/agent/install/current-version.tmp ~/.pi/agent/install/current-version &&
-  echo 'pi 1.6.0 is current' || echo 'pi 1.6.0 did not install; current-version is unchanged'
+  echo 'pi 1.10.0 is current' || echo 'pi 1.10.0 did not install; current-version is unchanged'
 ```
 
-A failed step leaves pi on its old release. Then check `~/.pi/agent/bin/pi --version` and restart the bot. To roll back, write the old version (`1.4.0`) to `current-version` the same way and restart.
+A failed step leaves pi on its old release. Then check `~/.pi/agent/bin/pi --version` and restart the bot. To roll back, write the old version (`1.9.1`) to `current-version` the same way and restart.
 
 ### Key and model
 

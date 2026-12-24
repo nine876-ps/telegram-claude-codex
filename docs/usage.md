@@ -29,13 +29,16 @@ Ask in words, for example "remind me tomorrow at 9 to call the bank", or "move i
 
 The bot speaks English by default. To switch to Russian, use `/settings` → Language. No restart is needed.
 
-The switch changes the bot's own text: menus, buttons, notices and errors. The agent's answer language is separate: add a rule to `AGENTS.md` in the work directory, for example "Always answer in English".
+The switch changes the bot's own text (menus, buttons, notices and errors) and every instruction the bot gives the agent: an English bot sends no Russian. The agent's answer language is separate: add a rule to `AGENTS.md` in the work directory, for example "Always answer in English".
 
 The bot's name in Telegram does not change with the language. `profile-cli.ts set-persona` sets the name and gender. `set-persona --gender female` makes the bot speak of itself in the feminine.
 
+Every run is told the bot's name (and, in Russian, its gender) and its owner. Every turn names the person the run works for: name, Telegram username, id and whether they are the owner, an executor or someone else.
+
 ### Files and replies
 
-- Reply to a message to add it as context.
+- Reply to a message to add it as context. This includes the bot's own messages: a task report or a notice may come from another session, which this conversation has not seen.
+- With your next message, the agent is told once what the bot posted there on its own since its last turn: task reports and failures, reminders, and messages from the [HTTP API](http-api.md). It gets the newest three, up to 2,000 characters each, for up to a week. Groups are left out, and so are files and anything sent with the bot's token directly.
 - Documents and photos are saved into `<work dir>/user-sent-files`, and the agent gets the path.
 - The agent sends files back with `packages/agent/scripts/send-file-to-user.ts`.
 
@@ -55,6 +58,7 @@ The bot's name in Telegram does not change with the language. `profile-cli.ts se
 | `/tasks`, `/task add` | owner and executor: recurring tasks |
 | `/users`, `/grant`, `/revoke` | owner only: who may use the bot |
 | `/callname` | owner only: the name it answers to in groups |
+| `/groupaccess` | owner only, in a group: show or change its level (`executor` or `guest`), see [Executor groups](access.md#executor-groups) |
 | `/login` | owner only, private chat only: sign in to and out of the owner's Telegram account and Codex, see [Telegram account](telegram-account.md) and [Providers](providers.md) |
 | `/provider` | owner only: answer through Codex, Claude or pi in this conversation |
 | `/settings` | private chat only: see [Settings](#settings) |
@@ -97,7 +101,9 @@ When your default model is Auto, the bot picks a model on the first message of e
 | Luna | chat and read-only lookups | `gpt-6-luna` |
 | Terra | everyday work | `gpt-6.1-terra`, else `gpt-5.6-terra` |
 | Sol | deep work; anything that touches the Ozma database or changes code | `gpt-6.2-sol`, else `gpt-6.1-sol`, else `gpt-6-sol` |
-| Astra | prose the owner will sign | `gpt-6.2-astra`, else `gpt-6-astra` |
+| Astra | prose the owner will sign | `gpt-6.3-astra`, else `gpt-6.2-astra`, else `gpt-6-astra` |
+
+The router never picks below Minimum model in `/settings` (`min_model`, Terra unless changed). With the default, chat and lookups run on Terra at the same low effort. A model a person picks (`/model`, a New chats default, a task's own `--model`) is never raised. pi is never routed.
 
 A ChatGPT Go login offers only Terra and Luna. `/model` and `/effort` override the choice in one conversation.
 
@@ -139,9 +145,11 @@ In groups, or with Messages mid-task off in `/settings`, messages are queued and
 
 On Claude, the owner's and executors' conversations can leave work running after the answer: a background command, a Monitor, a dynamic workflow, or a wake-up of at most an hour. When the work reports, the agent continues in the same chat.
 
-- A waiting conversation takes a `MAX_BACKGROUND_RUNS` slot. With none free, the bot says so.
+- A waiting conversation takes a `MAX_BACKGROUND_RUNS` slot. There are 3 by default ([configuration](configuration.md)). With none free, the bot says so, and work that does not finish within 10 minutes stops.
 - On wake-ups alone, it stops after 70 minutes with no activity.
 - `/stop`, `/new`, a `/history` resume or a new model or effort ends it.
+
+When the conversation stops waiting, everything it started ends, a dev server or a tmux session too. To keep one running, see [Processes a run starts](operations.md#processes-a-run-starts).
 
 For anything that must happen at a set time, use reminders or tasks, not a wake-up. Tasks wait the same way: see [Background work in a fire](#background-work-in-a-fire).
 
@@ -186,6 +194,7 @@ Members and guests cannot open `/settings`. Each Bot settings value is one row o
 | Voice transcripts | `voice_transcript` | `on`, `off` | on |
 | Language | `bot_language` | `ru`, `en` | `en` |
 | Detail | `verbosity` | `quiet` (only the answer), `full` (steps, drafts, time and cost) | `quiet` |
+| Minimum model | `min_model` | `luna`, `terra`, `sol`: the weakest tier the router picks | `terra` |
 | Private, per person | `private_runs_per_user` | `10`, `30`, `100`, `off` | `30` |
 | Private, total | `private_runs_per_day` | `100`, `500`, `2000`, `off` | `500` |
 | Groups, per person | `group_runs_per_user` | `10`, `30`, `100`, `off` | `30` |
@@ -236,7 +245,7 @@ Press Time zone, then send a zone, such as `Europe/Sofia`, or a city with one zo
 
 ### Tasks at once
 
-A run that finds no free slot fails with «I am busy right now». Nothing waits for a slot. Lowering the value stops no running run.
+A run that finds no free slot fails with «I am busy right now». Only a fresh or own recurring task, and a gate script's prompt in own mode, waits for a slot instead: see [Busy run slots](#busy-run-slots). Lowering the value stops no running run.
 
 ### Work chat
 
@@ -265,13 +274,15 @@ The address check gives up after 30 seconds and a title after 15. A deeper setti
 
 ### Provider settings
 
-Providers lists Claude, Codex and pi. Each screen starts with the bot's own switches for how your and executors' runs start the CLI ([Your own CLI setup](#your-own-cli-setup)), on until you turn them off. A provider's own row opens a list: «Provider default» and every value the setting offers. Values apply from the next answer on, to every run of that provider. Claude's Answer style and Git rules apply from `/new` or the next `/compact`.
+Providers lists Claude, Codex and pi. Each screen starts with the bot's own switches for how your and executors' runs start the CLI ([Your own CLI setup](#your-own-cli-setup)), on until you turn them off, except MCP in tasks (Claude), which is off until you turn it on. Skill descriptions (Codex only) sets whether the model sees each skill's description or only its name and path, in every Codex run, groups' and guests' too. Codex 0.177 hides them by default (`features.omit_skill_descriptions`). Claude and pi always list them. A provider's own row opens a list: «Provider default» and every value the setting offers. Values apply from the next answer on, to every run of that provider. Claude's Answer style and Git rules apply from `/new` or the next `/compact`.
 
 | Provider | Row | Key | Values |
 | --- | --- | --- | --- |
 | Claude | Own Claude setup | `nativeSetup` | on (unset), off |
 | Claude | Claude memory | `nativeMemory` | on (unset), off |
+| Claude | MCP in tasks | `taskOwnMcp` | off (unset), on |
 | Codex | Codex memory | `nativeMemory` | on (unset), off |
+| Codex | Skill descriptions | `skillDescriptions` | on (unset), off |
 | pi | Own pi setup | `nativeSetup` | on (unset), off |
 | Claude | Claude attribution | `attribution` | on, off |
 | Claude | Window before compaction | `autoCompactWindow` | `100000`, `200000`, `400000`, `1000000` |
@@ -284,7 +295,7 @@ Providers lists Claude, Codex and pi. Each screen starts with the bot's own swit
 | Codex | Reasoning summary | `model_reasoning_summary` | `auto`, `concise`, `detailed`, `none` |
 | Codex | Answer length | `model_verbosity` | `low`, `medium`, `high` |
 
-The bot's switches sit in the same `settings` rows as the provider's keys and never reach the CLI. For Codex, «Provider default» is the value in `$CODEX_HOME/config.toml` (`~/.codex/config.toml` by default). For Claude, it is the value in your Claude Code settings files in your and executors' runs while Own Claude setup is on, and Claude Code's built-in value everywhere else. The bot's own settings, such as the sandbox, MCP servers, deny list and model, always win over these rows. Groups, guests, members and Business replies always start the CLI locked down, whatever the switches say.
+The bot's switches sit in the same `settings` rows as the provider's keys and never reach the CLI. For Codex, «Provider default» is the value in `$CODEX_HOME/config.toml` (`~/.codex/config.toml` by default). For Claude, it is the value in your Claude Code settings files in your and executors' runs while Own Claude setup is on, and Claude Code's built-in value everywhere else. The bot's own settings, such as the sandbox, its own MCP servers, deny list and model, always win over these rows. Groups, guests, members and Business replies always start the CLI locked down, whatever the switches say.
 
 ## Recurring tasks
 
@@ -316,6 +327,16 @@ A route task works only in the writer's private chat with the bot or in the work
 ### Busy conversations
 
 A fire that finds its conversation busy waits until it is free. It never interrupts anyone. A restart drops a waiting fire, and the next scheduled tick runs the task.
+
+### Busy run slots
+
+A fresh or own fire, a gate script's prompt included, that finds every run slot busy waits for one. Waiting fires start in the order they fired. The bot looks again every 15 seconds, so a chat message can still take a free slot first. A gate script does not run again after the wait.
+
+- «Run now» or the next tick of a waiting task joins its waiting fire.
+- «Stop», pausing or deleting the task ends the wait with nothing run.
+- A restart drops a waiting fire, and the next scheduled tick runs the task.
+
+A route fire does not wait for a slot. It fails with «I am busy right now», as a message in that chat does, and retries once after 7 minutes.
 
 ### Background work in a fire
 
@@ -418,11 +439,13 @@ Both files are yours. Edit them by hand any time, with no restart.
 
 Your and executors' runs have the whole machine, so they start each CLI as your terminal on the server would:
 
-- **Claude Code** reads your user, project and local settings (`~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`): `CLAUDE.md` files, your skills, enabled plugins, hooks, `env` and permissions, and keeps its auto memory. Own Claude setup off brings back the bot's isolation. Claude memory off turns auto memory off.
+- **Claude Code** reads your user, project and local settings (`~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`): `CLAUDE.md` files, your skills, enabled plugins, the MCP servers you added with `claude mcp add` (`~/.claude.json`: all projects, and this one), hooks, `env` and permissions, and keeps its auto memory. Own Claude setup off brings back the bot's isolation. Claude memory off turns auto memory off.
 - **Codex** reads its `config.toml`, `AGENTS.md`, skills, hooks, plugins and memories, as before. Codex memory off turns memories off for these runs whatever `config.toml` says.
 - **pi** discovers your extensions, skills, prompt templates, themes and `AGENTS.md`/`CLAUDE.md` files, and trusts the conversation's directory. Own pi setup off brings back every `--no-…` switch.
 
-The bot still adds its own skills, its MCP servers (Executor, your Telegram account), the tool list and its denials. Your own MCP servers do not load, since one of the same name would replace the bot's. pi starts offline, tools your extensions register stay off, and an extension's dialog is dismissed. A message sent mid-run that starts with `/` (other than `/skill:`) goes in with a space before it.
+The bot still adds its own skills, its MCP servers (Executor, your Telegram account), the tool list and its denials. When yours and the bot's MCP servers share a name, the bot's wins. A repo's `.mcp.json` and pi's `mcp.json` do not load. pi starts offline, tools your extensions register stay off, and an extension's dialog is dismissed. A message sent mid-run that starts with `/` (other than `/skill:`) goes in with a space before it.
+
+Recurring tasks on Claude leave out the MCP servers you added with `claude mcp add`, because they would start again for every fire and can take hundreds of megabytes. Your settings, skills, hooks and memory still load, and so do the bot's own servers. MCP in tasks brings yours back; it needs Own Claude setup. A [route](#which-conversation-a-task-keeps) task runs as a conversation, so it always starts them. The switch does not change Codex tasks.
 
 In the workspace forum, Claude and pi start with their own setup off. Groups, guests, members and Business replies never load any of it.
 

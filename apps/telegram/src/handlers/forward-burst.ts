@@ -1,4 +1,5 @@
 import type { BotContext } from "../access/context";
+import { promptCopy } from "../i18n";
 import { logError } from "../log";
 import { requireRoute, routeKey } from "../telegram/route";
 import { TranscriptionOff } from "../transcribe";
@@ -54,38 +55,59 @@ type Readers = Pick<HandlerDeps, "projectsDir" | "token"> & {
 const keyOf = (ctx: BotContext) =>
   `${getUserId(ctx)}:${routeKey(requireRoute(ctx))}`;
 
+/** The line above a forward's body: who sent it first, and when. */
+export const forwardHeader = (input: { from: string; sentAt: string }) =>
+  `[${promptCopy().forward.from(input.from)}, ${input.sentAt}]`;
+
 /** Who the message came from, and when it was first sent. */
-const headerOf = (origin: NonNullable<Message["forward_origin"]>) => {
-  const sentAt = new Date(origin.date * MS_PER_SECOND).toISOString();
-  return `[Forwarded from ${forwardSenderName(origin)}, ${sentAt}]`;
-};
+const headerOf = (origin: NonNullable<Message["forward_origin"]>) =>
+  forwardHeader({
+    from: forwardSenderName(origin),
+    sentAt: new Date(origin.date * MS_PER_SECOND).toISOString(),
+  });
+
+/** A transcribed voice forward's body. */
+export const voiceForwardBody = (transcript: string) =>
+  `${promptCopy().forward.voice}\n${transcript}`;
+
+/** One prompt from a burst: its parts, under a count when there are several. */
+export const burstPrompt = (input: {
+  forwards: number;
+  parts: readonly string[];
+}) =>
+  input.forwards > 1
+    ? [promptCopy().forward.burst(input.forwards), ...input.parts].join("\n\n")
+    : input.parts.join("\n\n");
 
 /** What a forward the bot does not download says in its place. */
 const labelOf = (message: Message) => {
+  const copy = promptCopy().forward;
   if (message.venue !== undefined) {
-    return `[Place: ${message.venue.title}, ${message.venue.address}]`;
+    return `[${copy.place}: ${message.venue.title}, ${message.venue.address}]`;
   }
   if (message.location !== undefined) {
-    return `[Location: ${message.location.latitude}, ${message.location.longitude}]`;
+    return `[${copy.location}: ${message.location.latitude}, ${message.location.longitude}]`;
   }
   if (message.contact !== undefined) {
-    return `[Contact: ${message.contact.first_name}, ${message.contact.phone_number}]`;
+    return `[${copy.contact}: ${message.contact.first_name}, ${message.contact.phone_number}]`;
   }
   if (message.poll !== undefined) {
     const options = message.poll.options.map((option) => option.text);
-    return `[Poll: ${message.poll.question} (${options.join(" / ")})]`;
+    return `[${copy.poll}: ${message.poll.question} (${options.join(" / ")})]`;
   }
   if (message.sticker !== undefined) {
     const { emoji } = message.sticker;
-    return emoji === undefined ? "[Sticker]" : `[Sticker ${emoji}]`;
+    return emoji === undefined
+      ? `[${copy.sticker}]`
+      : `[${copy.sticker} ${emoji}]`;
   }
   if (message.video !== undefined || message.video_note !== undefined) {
-    return "[A video, not downloaded]";
+    return copy.video;
   }
   if (message.audio !== undefined) {
-    return "[An audio file, not downloaded]";
+    return copy.audio;
   }
-  return "[A message the bot cannot read]";
+  return copy.unreadable;
 };
 
 /**
@@ -137,7 +159,7 @@ const bodyOf = async (readers: Readers, ctx: BotContext, message: Message) => {
   const withWords = (part: string) =>
     words === undefined ? part : `${words}\n${part}`;
   if (message.voice !== undefined) {
-    return `[Voice message transcript]\n${await readers.transcribe(ctx)}`;
+    return voiceForwardBody(await readers.transcribe(ctx));
   }
   if (message.document === undefined && message.photo === undefined) {
     return message.text ?? withWords(labelOf(message));
@@ -255,10 +277,7 @@ export const createForwardBursts = (
           item.kind === "words" ? [item.text] : []
         )
       : bodies;
-    const prompt =
-      forwards.length > 1
-        ? [`[${forwards.length} forwarded messages]`, ...parts].join("\n\n")
-        : parts.join("\n\n");
+    const prompt = burstPrompt({ forwards: forwards.length, parts });
     input.pendingWork
       .track(
         input.send({ ctx: burst.ctx, ownWords: ownWords.join("\n\n"), prompt })

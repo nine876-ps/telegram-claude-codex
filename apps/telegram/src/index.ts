@@ -26,6 +26,7 @@ import type { Bot } from "grammy";
 
 import type { BotContext } from "./access/context";
 import { pruneGroupFiles } from "./access/scratch";
+import { pinHostScopes } from "./agent-scopes";
 import { serveApi } from "./api/server";
 import { startTokenMessageSweep } from "./api/token-messages";
 import { loadLanguage } from "./bot-settings";
@@ -44,6 +45,7 @@ import type { RunPipeline } from "./handlers/deps";
 import { logRejection, logUnlessTelegram } from "./handlers/helpers";
 import { t } from "./i18n";
 import { PendingWork } from "./pending-work";
+import { primeOwner } from "./people";
 import { loadRunLimit } from "./run-limit";
 import { resumeParkedRuns } from "./runs/continuation";
 import { runtime } from "./runtime";
@@ -295,6 +297,7 @@ const main = Effect.gen(function* () {
   // Access control goes in before any handler: it decides whether an update
   // reaches them at all.
   installAccessPipeline(bot, { botId, ownerId: cfg.allowedUserId });
+  primeOwner(cfg.allowedUserId).catch(logRejection("Owner profile not read"));
 
   // WORK_DIR, when set, is the one directory every run works in — pinned
   // before any handler can read a conversation's project.
@@ -311,6 +314,8 @@ const main = Effect.gen(function* () {
   yield* pinLogSink;
   // The bwrap view light runs start in, pinned before any run can start.
   yield* pinHostSandbox;
+  // The scopes full runs start in; one a crashed bot left ends here.
+  yield* pinHostScopes;
 
   // Every agent turn the bot starts is registered in @workspace/agent; this
   // writes each start and end to the ledger and keeps `.data/runs.json`

@@ -1,5 +1,6 @@
 import type { Context } from "grammy";
 
+import type { GroupAccess } from "../db";
 import type { Surface, Tier } from "./tier";
 
 /** Who is talking and where, as resolved once per update by the middleware. */
@@ -9,6 +10,8 @@ export interface AccessInfo {
    * runs there get Executor on top of the group's light profile.
    */
   ownerTools?: boolean;
+  /** The level the owner gave this group; absent is the default `guest`. */
+  groupAccess?: GroupAccess;
   surface: Surface;
   tier: Tier;
 }

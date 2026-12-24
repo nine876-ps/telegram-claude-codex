@@ -54,9 +54,15 @@ export type SettingValue = boolean | number | string;
 
 const TOGGLE = { kind: "toggle" } as const satisfies Toggle;
 
-/** A bot-owned switch of a full run's native setup, on until turned off. */
-const NATIVE_TOGGLE = {
+/** A bot-owned switch, on until turned off. */
+const BOT_TOGGLE = {
   default: true,
+  kind: "toggle",
+} as const satisfies Toggle;
+
+/** A bot-owned switch, off until turned on. */
+const BOT_TOGGLE_OFF = {
+  default: false,
   kind: "toggle",
 } as const satisfies Toggle;
 
@@ -67,8 +73,22 @@ const NATIVE_TOGGLE = {
  */
 export const NATIVE_SETUP = "nativeSetup";
 
+/**
+ * Whether a recurring task's Claude run starts the account's own MCP
+ * servers. Off until turned on: they start again for every fire and weigh
+ * hundreds of megabytes. Chat runs always start them.
+ */
+export const TASK_OWN_MCP = "taskOwnMcp";
+
 /** Whether a full run keeps the CLI's own memory on. */
 export const NATIVE_MEMORY = "nativeMemory";
+
+/**
+ * Whether Codex shows the model each skill's description, not just its name
+ * and path (`features.omit_skill_descriptions`, on by default since 0.177).
+ * Every Codex run, locked-down ones too.
+ */
+export const SKILL_DESCRIPTIONS = "skillDescriptions";
 
 /**
  * Claude settings the bot forces (`claude-sdk.ts`): no connectors, remote
@@ -170,34 +190,39 @@ const CODEX_SETTINGS = {
 };
 
 /**
- * Each provider's allowlist, the bot's own switches of a full run's native
- * setup (`native`, never handed to the CLI), the `settings` row both are
- * stored in, and the CLI version it was typed against. `overridden` says when runs start another
+ * Each provider's allowlist, the bot's own switches (`bot`, never handed to
+ * the CLI as they are), the `settings` row both are stored in, and the CLI
+ * version it was typed against. `overridden` says when runs start another
  * binary than that one (`CLAUDE_BIN`, `claudeExecutable`), whose settings
  * may differ; Codex runs always start the vendored one (`vendoredCodex`).
  */
 export const PROVIDER_SETTINGS = {
   claude: {
+    bot: {
+      [NATIVE_MEMORY]: BOT_TOGGLE,
+      [NATIVE_SETUP]: BOT_TOGGLE,
+      [TASK_OWN_MCP]: BOT_TOGGLE_OFF,
+    },
     fields: CLAUDE_SETTINGS,
     key: "claude_settings",
-    native: { [NATIVE_MEMORY]: NATIVE_TOGGLE, [NATIVE_SETUP]: NATIVE_TOGGLE },
     overridden: claudeBinOverridden,
     version: PINNED_VERSIONS.claudeCli,
   },
   // Codex already loads the account's own setup in full runs, with no clean
-  // switch to drop it: only its memory is offered.
+  // switch to drop it: only its memory is offered, and whether it shows
+  // skill descriptions.
   codex: {
+    bot: { [NATIVE_MEMORY]: BOT_TOGGLE, [SKILL_DESCRIPTIONS]: BOT_TOGGLE },
     fields: CODEX_SETTINGS,
     key: "codex_settings",
-    native: { [NATIVE_MEMORY]: NATIVE_TOGGLE },
     overridden: () => false,
     version: PINNED_VERSIONS.codex,
   },
   // pi keeps no memory of its own.
   pi: {
+    bot: { [NATIVE_SETUP]: BOT_TOGGLE },
     fields: {},
     key: "pi_settings",
-    native: { [NATIVE_SETUP]: NATIVE_TOGGLE },
     overridden: () => false,
     version: PI_PINNED_VERSION,
   },
@@ -205,8 +230,8 @@ export const PROVIDER_SETTINGS = {
   ProviderId,
   {
     readonly fields: Readonly<Record<string, SettingControl>>;
+    readonly bot: Readonly<Record<string, Toggle>>;
     readonly key: SettingKey;
-    readonly native: Readonly<Record<string, Toggle>>;
     readonly overridden: () => boolean;
     readonly version: string;
   }
@@ -223,16 +248,20 @@ export type OwnerSettings = Readonly<Record<string, SettingValue>>;
 export const settingFields = (provider: ProviderId) => {
   const fields: Readonly<Record<string, SettingControl>> =
     PROVIDER_SETTINGS[provider].fields;
-  const native: Readonly<Record<string, SettingControl>> =
-    PROVIDER_SETTINGS[provider].native;
-  return [...Object.entries(native), ...Object.entries(fields)];
+  const bot: Readonly<Record<string, SettingControl>> =
+    PROVIDER_SETTINGS[provider].bot;
+  return [...Object.entries(bot), ...Object.entries(fields)];
 };
 
 /** The owner's values the CLI itself reads: the bot's switches left out. */
 export const cliSettings = (owner: OwnerSettings = {}): OwnerSettings =>
   Object.fromEntries(
     Object.entries(owner).filter(
-      ([key]) => key !== NATIVE_MEMORY && key !== NATIVE_SETUP
+      ([key]) =>
+        key !== NATIVE_MEMORY &&
+        key !== NATIVE_SETUP &&
+        key !== SKILL_DESCRIPTIONS &&
+        key !== TASK_OWN_MCP
     )
   );
 

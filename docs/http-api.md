@@ -109,7 +109,7 @@ Same rules as `/tasks` and `/reminders` in Telegram. Tasks are shared by the own
 - A change to `payload`, `type`, `project`, `chatId` or `threadId` makes the task yours, and it runs with your powers.
 - A task without `chatId` is silent. Only its failures reach the owner.
 - A reminder's `at` is ISO 8601 with `Z` or an offset (`2026-09-08T09:00:00+03:00`). `tz` defaults to the home zone from `/settings`, else `DEFAULT_TZ`.
-- `notify.send` goes to your private chat, or the workspace topic for the owner. Plain text, up to 4096 characters. A user who never started the bot gets `Conflict`.
+- `notify.send` goes to your private chat, or the workspace topic for the owner. Plain text, up to 4096 characters. A user who never started the bot gets `Conflict`. The conversation there is told of the message with the user's next one. Let other agents and scripts report this way: a `sendMessage` call with the bot's token reaches the chat, but the conversation never learns of it.
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
@@ -168,7 +168,7 @@ Same settings and rules as `/settings` in Telegram. `settings.getMine` and `sett
 
 - Every read has `options`: the values each field takes now. A write takes only those.
 - A write changes only the fields sent. If any field is refused, nothing is stored.
-- Provider settings come by the provider's own key, after the bot's switches `nativeSetup` and `nativeMemory` ([Your own CLI setup](usage.md#your-own-cli-setup)). Each has a `default`; the switches are on while unset.
+- Provider settings come by the provider's own key, after the bot's switches: `nativeSetup` and `nativeMemory` ([Your own CLI setup](usage.md#your-own-cli-setup)), Claude's `taskOwnMcp` (whether recurring tasks start your own MCP servers) and Codex's `skillDescriptions` (whether every Codex run shows each skill's description). Each has a `default`; the switches are on while unset, except `taskOwnMcp`.
 - Models are tiers: `luna`, `terra`, `sol`, `astra`, weakest first. pi takes a model name (`provider/id`) from `options.model`.
 
 Secrets, access, the bot's profile and linking a workspace are not in the API. Link a workspace with `/setworkspace` in the group.
@@ -178,7 +178,7 @@ curl -s -H "Authorization: Bearer $KEY" https://bot.example.com/v1/settings/mine
 curl -s -X PATCH -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"provider":"claude","model":"sol","effort":"high"}' https://bot.example.com/v1/settings/mine
 curl -s -X PATCH -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
-  -d '{"timeZone":"Europe/Berlin","verbosity":"full","limits":{"groupRunsPerDay":"off"}}' \
+  -d '{"timeZone":"Europe/Berlin","verbosity":"full","minModel":"sol","limits":{"groupRunsPerDay":"off"}}' \
   https://bot.example.com/v1/settings/bot
 curl -s -X PATCH -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"provider":"claude","effort":"low"}' https://bot.example.com/v1/settings/helpers/title

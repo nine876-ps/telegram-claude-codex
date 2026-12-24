@@ -10,12 +10,13 @@ import { mcpTokenEnv, toCodexMcpServers } from "./executor-mcp";
 import { groupMemoryCommand } from "./group-memory-server";
 import type { GroupMemoryChat } from "./group-memory-server";
 import { nativeSetupOf } from "./native-setup";
-import { cliSettings } from "./provider-settings";
+import { cliSettings, SKILL_DESCRIPTIONS } from "./provider-settings";
 import type { OwnerSettings } from "./provider-settings";
 import { MEMORY_FILE } from "./rules-prompt";
 import type { NativeRules } from "./rules-prompt";
 import { runEnv } from "./run-env";
 import { buildRunPrompt } from "./run-prompt";
+import type { PromptContext } from "./run-prompt";
 import { codexHome } from "./state-roots";
 import { DEFAULT_MODEL, isRoutedEffort } from "./types";
 import type {
@@ -115,12 +116,11 @@ const codexRules = (
  */
 export const buildCodexPrompt = (
   opts: RunOptions,
-  ctx?: Pick<RunContext, "ownerSettings" | "telegramAccount">
+  ctx?: PromptContext & Pick<RunContext, "ownerSettings">
 ) => {
   const { routing, system, request } = buildRunPrompt(opts, ctx, {
     native: codexRules(opts, ctx?.ownerSettings),
     planFile: CODEX_PLAN_FILE,
-    skillsListed: true,
   });
   if (isSet(opts.sessionId)) {
     return routing.length === 0 ? request : `${routing}\n\n${request}`;
@@ -207,11 +207,18 @@ const codexForgets = (access: RunAccess, owner: OwnerSettings | undefined) =>
 
 /**
  * Codex's features a run forces: apps, plugins and MCP installs with
- * external tools only, and no memory when `forget`.
+ * external tools only, skill descriptions as the owner picked (shown while
+ * unset), and no memory when `forget`.
  */
-const codexFeatures = (externalTools: boolean, forget: boolean) => {
+const codexFeatures = (input: {
+  externalTools: boolean;
+  forget: boolean;
+  owner: OwnerSettings | undefined;
+}) => {
+  const { externalTools, forget } = input;
   const features = {
     apps: externalTools,
+    omit_skill_descriptions: input.owner?.[SKILL_DESCRIPTIONS] === false,
     plugins: externalTools,
     skill_mcp_dependency_install: externalTools,
   };
@@ -269,7 +276,11 @@ export const codexOptions = (input: {
   const config: NonNullable<CodexOptions["config"]> = {
     model_auto_compact_token_limit: autoCompactTokenLimit(),
     ...cliSettings(input.owner),
-    features: codexFeatures(input.access.externalTools, forget),
+    features: codexFeatures({
+      externalTools: input.access.externalTools,
+      forget,
+      owner: input.owner,
+    }),
   };
   if (forget) {
     config.memories = { generate_memories: false, use_memories: false };

@@ -7,10 +7,12 @@ import type { AccessInfo, BotContext } from "../access/context";
 import { providerFor } from "../access/provider-access";
 import { runAccessFor, taskStampFor } from "../access/run-access";
 import { readToggle } from "../bot-settings";
+import { withUnseenPosts } from "../chat-posts";
 import { recordGroupMemory } from "../db/bridge";
 import { t } from "../i18n";
 import { logInfo } from "../log";
-import { loadPersona } from "../persona";
+import { runUserOf } from "../people";
+import { loadPersona, loadRunPersona } from "../persona";
 import {
   carriedContinuation,
   forgetPark,
@@ -61,6 +63,7 @@ import {
   notifyQueuedProcessing,
   sendOrUpdateQueueStatus,
 } from "./status";
+import { carriedPrompt, planFeedbackPrompt } from "./turn-blocks";
 import { activePendingPlan, getState } from "./user-state";
 import type { QueuedMessage, UserState } from "./user-state";
 import { currentRenderPolicy } from "./verbosity";
@@ -147,6 +150,23 @@ const maySteer = async (ctx: BotContext) => {
     return true;
   }
 };
+
+/**
+ * The request with what was posted here since the conversation's last turn. A
+ * group run reads its chat's recent messages instead.
+ */
+const toldOfPosts = async (
+  ctx: BotContext,
+  { chatId, threadId }: UserState,
+  request: string
+) =>
+  accessOf(ctx).surface === "group"
+    ? request
+    : await withUnseenPosts({
+        prompt: request,
+        repliedTo: ctx.message?.reply_to_message?.message_id,
+        route: { chatId, threadId },
+      });
 
 /** The reaction that tells the sender the running answer took their message. */
 const STEERED_REACTION = "👀";
@@ -392,7 +412,11 @@ export const createRunPipeline = (
       turns: null,
     };
     let meta = pendingRunMeta({ decision, prompt, provider, state });
-    const persona = await loadPersona();
+    const persona = await loadRunPersona();
+    const user = runUserOf({
+      id: origin.ctx?.from?.id ?? state.userId,
+      tier: access.tier,
+    });
     // A run on a slot whose resume has not run yet takes the pending
     // background work along: a user's message, or a task fired into the
     // conversation. A resume itself (continuation 1 or more) is that work.
@@ -410,9 +434,7 @@ export const createRunPipeline = (
       }
     }
     const runPrompt =
-      carried === undefined
-        ? prompt
-        : `${carried}\n\nThen handle the new message:\n\n${prompt}`;
+      carried === undefined ? prompt : carriedPrompt({ carried, prompt });
     // What this run is handed while it works, and how many of those it took.
     state.steered = [];
     let unread: (() => number) | undefined;
@@ -436,6 +458,7 @@ export const createRunPipeline = (
         routing,
         state,
         taskAuthor: taskStampFor({ tier: access.tier, userId: state.userId }),
+        user,
       });
       ({ meta, unread } = run);
       rec.sessionId = run.sessionId ?? null;
@@ -610,7 +633,7 @@ export const createRunPipeline = (
           await cleanupQueueStatus(state, next.ctx);
         }
         // oxlint-disable-next-line no-await-in-loop -- notify before the next prompt starts
-        await notifyQueuedProcessing(next.ctx, currentPrompt, state);
+        await notifyQueuedProcessing(next.ctx, currentRouting.message, state);
       }
     } finally {
       state.draining = false;
@@ -659,8 +682,8 @@ export const createRunPipeline = (
   /** Send a prompt to the active provider and stream the response. */
   const handlePrompt = async (
     ctx: BotContext,
-    prompt: string,
-    routing?: PromptRouting
+    request: string,
+    requestRouting?: PromptRouting
   ) => {
     const state = await getState(ctx);
     const decision = runAccessFor(accessOf(ctx));
@@ -690,6 +713,10 @@ export const createRunPipeline = (
       await setRouteProject(state, projectsDir, provider);
     }
 
+    // The router and the queue's preview read the sender's own words.
+    const routing = routingOf(request, requestRouting);
+    const prompt = await toldOfPosts(ctx, state, request);
+
     const pendingPlan = activePendingPlan(state);
     if (pendingPlan) {
       await setRouteProject(
@@ -708,7 +735,7 @@ export const createRunPipeline = (
         );
       }
       state.pendingPlan = undefined;
-      const feedbackPrompt = `Plan feedback from user: ${prompt}\n\nRevise the plan based on this feedback. Do not execute yet — present the updated plan.`;
+      const feedbackPrompt = planFeedbackPrompt(prompt);
       await runAndDrain(ctx, feedbackPrompt, state, routing);
       return;
     }

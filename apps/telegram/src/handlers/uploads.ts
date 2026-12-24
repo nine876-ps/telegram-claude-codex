@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { getProvider, narrowAccess } from "@workspace/agent";
+import { everyLanguage } from "@workspace/agent/prompt-copy";
 import { runsInView } from "@workspace/agent/sandbox";
 import { RUN_IMAGE_TYPES } from "@workspace/agent/types";
 import type { RunImage } from "@workspace/agent/types";
@@ -11,7 +12,7 @@ import { accessOf } from "../access/context";
 import { runAccessFor } from "../access/run-access";
 import { scratchDirOf } from "../access/scratch";
 import type { GroupFileKind } from "../db";
-import { t } from "../i18n";
+import { promptCopy, t } from "../i18n";
 import { logError, logInfo } from "../log";
 import { tg } from "../telegram/bridge";
 import type { HandlerDeps, PromptRouting, RunPipeline } from "./deps";
@@ -78,6 +79,7 @@ const filesUnreadableText = () => t().uploads.unreadable;
  * path in the prompt would only lead to a refusal or a guess. A group run
  * opens files only inside the bwrap view: there it sees its own group's
  * directory alone, while a provider's own read-only sandbox reads the disk.
+ * A group the owner raised to full access reads the disk anyway.
  */
 export const canOpenFiles = async (ctx: Context) => {
   const state = await getState(ctx);
@@ -87,7 +89,11 @@ export const canOpenFiles = async (ctx: Context) => {
   if (sandbox === "none") {
     return false;
   }
-  return accessOf(ctx).surface !== "group" || runsInView(sandbox);
+  return (
+    accessOf(ctx).surface !== "group" ||
+    sandbox === "danger-full-access" ||
+    runsInView(sandbox)
+  );
 };
 
 /** How long an album's refusal is remembered; its photos arrive together. */
@@ -233,7 +239,8 @@ export const inlineImage = async (
 /**
  * Download a Telegram file into the `user-sent-files` directory of the place
  * the sender's own runs work in: their scratch directory when access says
- * sandboxed (the group's in a group), the conversation's project otherwise.
+ * sandboxed, the group's in any group (a raised one too, so its files are
+ * pruned and go with the group), the conversation's project otherwise.
  * A sandboxed sender's files never land in the owner's working directory,
  * which every owner run reads.
  */
@@ -242,8 +249,10 @@ export const saveUploadedFile = async (
   input: SaveUploadInput
 ): Promise<SavedUpload> => {
   const state = await getState(input.ctx);
-  const decision = runAccessFor(accessOf(input.ctx));
-  if (!(decision.scratch !== false || state.activeProject)) {
+  const access = accessOf(input.ctx);
+  const scope =
+    access.surface === "group" ? "chat" : runAccessFor(access).scratch;
+  if (!(scope !== false || state.activeProject)) {
     const { provider } = await routeProvider({
       access: accessOf(input.ctx),
       state,
@@ -254,9 +263,7 @@ export const saveUploadedFile = async (
   const buffer = await downloadAttachment(token, input);
 
   const base =
-    decision.scratch === false
-      ? state.activeProject
-      : scratchDirOf(decision.scratch, state);
+    scope === false ? state.activeProject : scratchDirOf(scope, state);
   const messageId = input.messageId ?? input.ctx.message?.message_id;
   if (messageId === undefined) {
     throw new Error("No Telegram message id for uploaded file");
@@ -291,28 +298,34 @@ export const saveUploadedFile = async (
   return saved;
 };
 
-/** The markers around a `describeSavedUpload` block. */
-const UPLOAD_OPEN = "[Incoming Telegram attachment]";
-const UPLOAD_CLOSE = "[/Incoming Telegram attachment]";
+/**
+ * The tag around a `describeSavedUpload` block, in every language and in the
+ * words a block an older prompt kept was written with.
+ */
+const UPLOAD_TAGS = [
+  ...everyLanguage((copy) => copy.attachment),
+  "Incoming Telegram attachment",
+];
 const UPLOAD_BLOCK_RE = new RegExp(
-  `${RegExp.escape(UPLOAD_OPEN)}[\\s\\S]*?${RegExp.escape(UPLOAD_CLOSE)}`,
+  UPLOAD_TAGS.map((tag) => {
+    const escaped = RegExp.escape(tag);
+    return `\\[${escaped}\\][\\s\\S]*?\\[/${escaped}\\]`;
+  }).join("|"),
   "gu"
 );
 
-/** Machine-readable provenance included verbatim in the agent's prompt. */
-export const describeSavedUpload = (saved: SavedUpload) =>
-  [
-    UPLOAD_OPEN,
+/** The saved file, as the run reads it: what it is and where it lies. */
+export const describeSavedUpload = (saved: SavedUpload) => {
+  const tag = promptCopy().attachment;
+  return [
+    `[${tag}]`,
     `kind=${saved.kind}`,
     `original_filename=${JSON.stringify(saved.originalFilename)}`,
     `absolute_path=${JSON.stringify(saved.absolutePath)}`,
     ...(saved.textPath === undefined ? [] : [pdfTextLine(saved.textPath)]),
-    `telegram_chat_id=${saved.chatId}`,
-    `telegram_user_id=${saved.userId}`,
-    `telegram_thread_id=${saved.threadId ?? "main"}`,
-    `telegram_message_id=${saved.messageId}`,
-    UPLOAD_CLOSE,
+    `[/${tag}]`,
   ].join("\n");
+};
 
 /** Whether `text` carries a `describeSavedUpload` block of a document. */
 export const carriesDocument = (text: string) =>

@@ -26,6 +26,7 @@ import type {
   ComposeKey,
   ComposeMessage,
   DbRepos,
+  GroupAccess,
   GroupChatSeen,
   GroupEntry,
   GroupMemoryMessage,
@@ -331,7 +332,23 @@ export const rememberGroup = async (
   await runDb(GroupsRepo.use((repo) => repo.remember(entry)));
 };
 
-/** Forget a group's presence cache (the bot left it). */
+/** A group's access level; `guest` when none was set. */
+export const getGroupAccess = async (chatId: number) =>
+  await runDb(GroupsRepo.use((repo) => repo.accessOf(chatId)));
+
+/** Set a group's access level (the owner, from inside the group). */
+export const setGroupAccess = async (input: {
+  access: GroupAccess;
+  chatId: number;
+}) => {
+  await runDb(GroupsRepo.use((repo) => repo.setAccess(input)));
+};
+
+/** Every group with a raised level, as stored. */
+export const listRaisedGroups = async () =>
+  await runDb(GroupsRepo.use((repo) => repo.listRaised()));
+
+/** Forget a group's presence cache and access level (the bot left it). */
 export const forgetGroup = async (chatId: number) => {
   await runDb(GroupsRepo.use((repo) => repo.forget(chatId)));
 };
@@ -351,6 +368,10 @@ export const listRecentGroupFiles = async (query: GroupRecentFilesQuery) =>
 /** Oldest-first group messages, bounded for prompt construction. */
 export const listGroupMemory = async (chatId: number, limit: number) =>
   await runDb(GroupMemoryRepo.use((repo) => repo.list(chatId, limit)));
+
+/** How many messages a group has stored, and when the first was sent. */
+export const groupMessageSpan = async (chatId: number) =>
+  await runDb(GroupMemoryRepo.use((repo) => repo.messageSpan(chatId)));
 
 /** Curated facts for one group, most recently changed first. */
 export const listGroupFacts = async (chatId: number) =>

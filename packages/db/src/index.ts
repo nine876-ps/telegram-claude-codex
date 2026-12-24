@@ -43,6 +43,8 @@ export {
   ApiRunsRepo,
 } from "./api-runs";
 export { BackgroundRunsRepo } from "./background-runs";
+export type { ChatPost, PostSource } from "./chat-posts";
+export { ChatPostsRepo } from "./chat-posts";
 export type {
   AccountActionEntry,
   AccountActionKind,
@@ -82,8 +84,9 @@ export {
   scheduleIssue,
   validateSchedule,
 } from "./cron";
-export type { GroupEntry } from "./groups";
+export type { GroupAccess, GroupEntry } from "./groups";
 export {
+  GROUP_ACCESS,
   GroupEntrySchema,
   GroupsRepo,
   isStale,
@@ -98,7 +101,6 @@ export type {
   GroupFactSheet,
   GroupFactSheetWrite,
   GroupMemoryMessage,
-  GroupMessageSearch,
 } from "./group-memory";
 export { ALBUM_ITEM_KIND, GROUP_FILE_KINDS } from "./group-memory-files";
 export type {
@@ -113,7 +115,6 @@ export {
   GroupFactSheetSchema,
   GroupMemoryMessageSchema,
   GroupMemoryRepo,
-  GroupMessageSearchSchema,
 } from "./group-memory";
 export type { QuotaKey, QuotaRequest, QuotaVerdict } from "./quota";
 export { dayKey, GLOBAL_QUOTA_USER_ID, QuotaRepo } from "./quota";

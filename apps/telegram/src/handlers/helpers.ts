@@ -1,7 +1,11 @@
 import type { Context } from "grammy";
+import type { Message } from "grammy/types";
 
+import { promptCopy } from "../i18n";
 import { logError } from "../log";
 import { TelegramBotError, tgBestEffort } from "../telegram/bridge";
+import { wordsOf } from "../telegram/rich-text";
+import type { Worded } from "../telegram/rich-text";
 
 /** `model:<id>`, or on pi `model:<version>:<index>`, `model:all`. */
 export const MODEL_CALLBACK_RE = /^model:(?<value>.+)$/u;
@@ -161,34 +165,51 @@ export const repinMessage = async (
 /** Remove the legacy persistent command keyboard from the chat. */
 export const removedKeyboard = { remove_keyboard: true } as const;
 
-/** Prepend the replied-to message as context (skipping the bot's own). */
+/** The replied message as a run reads it: its text, clipped, and its file. */
+export const replyContextBlock = (input: {
+  repliedAttachment: string | undefined;
+  replyText: string;
+}) => {
+  const truncated =
+    input.replyText.length > REPLY_QUOTE_MAX_CHARS
+      ? `${input.replyText.slice(0, REPLY_QUOTE_MAX_CHARS)}...`
+      : input.replyText;
+  const tag = promptCopy().reply;
+  return [
+    `[${tag}]`,
+    ...(truncated.length === 0 ? [] : [`text=${JSON.stringify(truncated)}`]),
+    ...(input.repliedAttachment === undefined ? [] : [input.repliedAttachment]),
+    `[/${tag}]`,
+  ].join("\n");
+};
+
+/** The parts of an update a reply quote is built from. */
+interface ReplySource {
+  message?: Pick<Message, "message_thread_id"> & {
+    reply_to_message?: Pick<Message, "from" | "message_id"> & Worded;
+  };
+}
+
+/**
+ * Prepend the replied-to message as context, the bot's own included: a task
+ * report, a script or another session posts as the bot too, and this
+ * conversation never saw those. Telegram marks every message in a topic as a
+ * reply to the topic's first one, so the bot's own opener there is no reply.
+ */
 export const buildPromptWithReplyContext = (
-  ctx: Context,
+  ctx: ReplySource,
   userText: string,
   botId?: number,
   repliedAttachment?: string
 ) => {
   const replied = ctx.message?.reply_to_message;
-  const replyText = replied?.text ?? replied?.caption ?? "";
+  const isTopicOpener =
+    botId !== undefined &&
+    replied?.from?.id === botId &&
+    replied.message_id === ctx.message?.message_thread_id;
+  const replyText = isTopicOpener ? "" : wordsOf(replied);
   if (replyText.length === 0 && repliedAttachment === undefined) {
     return userText;
   }
-  if (
-    repliedAttachment === undefined &&
-    botId !== undefined &&
-    replied?.from?.id === botId
-  ) {
-    return userText;
-  }
-  const truncated =
-    replyText.length > REPLY_QUOTE_MAX_CHARS
-      ? `${replyText.slice(0, REPLY_QUOTE_MAX_CHARS)}...`
-      : replyText;
-  const parts = [
-    "[Telegram message being replied to]",
-    ...(truncated.length === 0 ? [] : [`text=${JSON.stringify(truncated)}`]),
-    ...(repliedAttachment === undefined ? [] : [repliedAttachment]),
-    "[/Telegram message being replied to]",
-  ];
-  return `${parts.join("\n")}\n\n${userText}`;
+  return `${replyContextBlock({ repliedAttachment, replyText })}\n\n${userText}`;
 };

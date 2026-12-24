@@ -24,6 +24,7 @@ import {
 } from "../handlers/user-state";
 import type { UserState } from "../handlers/user-state";
 import { workspaceChatId } from "../handlers/workspace";
+import { currentLanguage } from "../i18n";
 import { logInfo } from "../log";
 import { sendTo } from "../telegram/bridge";
 import type { Route } from "../telegram/route";
@@ -38,7 +39,7 @@ import { TaskRunFailed } from "./run-failed";
  * conversation is busy the fire waits.
  */
 
-/** How often a fire waiting on a busy conversation looks again. */
+/** How often a fire waiting on a busy conversation or run slot looks again. */
 const TASK_BUSY_POLL_MS = 15_000;
 
 /** Where a route task runs and as whom, read at every attempt. */
@@ -148,7 +149,7 @@ export const applyRouteReset = async (
 };
 
 /** One poll's wait, cut short by a shutdown. */
-const pause = async (stopping: AbortSignal) => {
+export const pause = async (stopping: AbortSignal) => {
   try {
     await sleep(TASK_BUSY_POLL_MS, "poll", { signal: stopping });
   } catch (error) {
@@ -168,7 +169,7 @@ export type RouteRunEnd = { abandoned: string; rebound?: true } | RunDone;
 /**
  * Whether the task is still there and still enabled (unless run by hand).
  */
-const stillWanted = (
+export const stillWanted = (
   latest: TaskEntry | undefined,
   force: boolean
 ): latest is TaskEntry => latest !== undefined && (latest.enabled || force);
@@ -268,7 +269,7 @@ export const runInRoute = async (input: {
       },
       route: target.route,
     };
-    const prompt = boundTaskPrompt({
+    const prompt = boundTaskPrompt(currentLanguage(), {
       prompt: input.prompt ?? task.payload,
       title: task.title,
     });

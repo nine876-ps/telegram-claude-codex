@@ -59,7 +59,7 @@ import { untilAborted } from "./until-aborted";
  * run outside the view through the bot's loopback proxy (`pi-mcp.ts`), the
  * chat's memory a group run inside it through the relay. No routing.
  */
-const PI_CAPABILITIES = {
+export const PI_CAPABILITIES = {
   autoModel: false,
   compaction: true,
   cost: false,
@@ -190,6 +190,7 @@ const startPi = async (input: {
       argv: sandbox === undefined ? [bin, ...args] : sandbox.argv(args),
       cwd: opts.projectDir,
       env: { ...base, ...mcp?.env(base) },
+      scoped: sandbox === undefined,
       secret: mcp?.token,
     });
     const opened = mcp;

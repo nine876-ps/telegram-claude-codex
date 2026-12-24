@@ -19,6 +19,7 @@
     "format": "bun run fix",
     "lint": "bun run check",
     "prepare": "husky",
+    "prompts:html": "bun run apps/telegram/src/prompts-doc/main.ts",
     "provider-settings:sync": "bun run packages/agent/scripts/provider-settings-sync.ts",
     "typecheck": "turbo typecheck",
     "upgrade": "bun run scripts/upgrade.ts"
@@ -42,6 +43,6 @@
   },
   "packageManager": "bun@1.4.0",
   "patchedDependencies": {
-    "@openai/codex-sdk@0.171.0": "patches/@openai%2Fcodex-sdk@0.171.0.patch"
+    "@openai/codex-sdk@0.179.0": "patches/@openai%2Fcodex-sdk@0.179.0.patch"
   }
 }
