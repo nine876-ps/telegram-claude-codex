@@ -15,8 +15,13 @@ import { Providers } from "@workspace/agent";
 import type { EffectiveProviders } from "@workspace/agent";
 import { ApiAuth, BotApi, CurrentPrincipal } from "@workspace/api";
 import type { Principal } from "@workspace/api";
-import { Database, SettingsRepo, UserSettingsRepo } from "@workspace/db";
-import type { SettingChange, SettingKey } from "@workspace/db";
+import {
+  Database,
+  SETTING_KEYS,
+  SettingsRepo,
+  UserSettingsRepo,
+} from "@workspace/db";
+import type { SettingChange } from "@workspace/db";
 import { AppConfig } from "@workspace/env/bot";
 import {
   Effect,
@@ -85,7 +90,6 @@ const config = {
   eventLogPath: "/dev/null",
   executorApiKey: Option.none(),
   executorMcpUrl: Option.none(),
-  executorVersion: "v1",
   groqApiKey: Option.none(),
   maxBackgroundRuns: 20,
   maxConcurrentRuns: 4,
@@ -93,6 +97,15 @@ const config = {
   projectsDir: "/tmp",
   socatBin: Option.none(),
   telegramAccount: Option.none(),
+  transcribe: {
+    cloudflare: { accountId: Option.none(), token: Option.none() },
+    custom: {
+      apiKey: Option.none(),
+      baseUrl: Option.none(),
+      model: Option.none(),
+    },
+    hex: { bin: "hex", model: "parakeet_v3" },
+  },
   typesafeApiKey: Option.none(),
   workDir: Option.none(),
 } satisfies typeof AppConfig.Service;
@@ -110,6 +123,14 @@ const portsLayer = Layer.succeed(
       Effect.sync(() => {
         effects.push(`runLimit:${limit}`);
       }),
+    transcribers: Effect.succeed({
+      cloudflare: undefined,
+      codex: { kind: "noAudioModel" },
+      custom: { kind: "env", names: ["TRANSCRIBE_URL"] },
+      groq: undefined,
+      hex: { kind: "noHex" },
+      telegram: { kind: "accountOff" },
+    }),
     voices: Effect.succeed({ kind: "off" }),
     workspaceCleared: Effect.sync(() => {
       effects.push("workspaceCleared");
@@ -179,23 +200,7 @@ beforeEach(async () => {
   await runtime.runPromise(
     Effect.gen(function* () {
       const repo = yield* SettingsRepo;
-      const keys = [
-        "bot_language",
-        "codex_settings",
-        "default_tz",
-        "helper_title_effort",
-        "helper_title_model",
-        "helper_title_pi_model",
-        "helper_title_provider",
-        "light_model",
-        "light_provider",
-        "max_concurrent_runs",
-        "steer",
-        "tts_model",
-        "workspace_chat_id",
-        "workspace_thread_id",
-      ] as const satisfies readonly SettingKey[];
-      yield* repo.apply(keys.map((key) => ({ key, value: null })));
+      yield* repo.apply(SETTING_KEYS.map((key) => ({ key, value: null })));
     })
   );
 });

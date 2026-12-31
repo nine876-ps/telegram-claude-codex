@@ -69,6 +69,8 @@ export const schedule = {
     deleted: (id: number) => `#${id} deleted`,
     empty: "No scheduled tasks yet.",
     form: {
+      badFlag: (field: string) =>
+        `The ${field} field can be true, false, 1, 0, yes or no.`,
       badSession: "The session field can be fresh, own or route.",
       badType: "The type field can be prompt or script.",
       badZone: (tz: string) =>
@@ -111,8 +113,6 @@ export const schedule = {
       pickProvider: "Who runs this task:",
     },
     run: {
-      awaitingApproval: (id: string) =>
-        `Waiting for your approval (run ${id}).`,
       awaitingMcpApproval: (id: string, asks?: string) =>
         `Executor is waiting for your approval (request ${id})${asks === undefined ? "" : `: ${asks}`}. Send me "approve ${id}" or "decline ${id}" within 15 minutes and I will answer the request with Executor's resume. After that the request expires, and the script runs again only at its next fire or on Run.`,
       awaitingMcpInput: (id: string, asks?: string) =>

@@ -272,19 +272,12 @@ export const presentFolder = (folder: tl.TypeDialogFilter) => {
     case "dialogFilterDefault": {
       return { emoticon: null, id: 0, kind: "all_chats", title: null };
     }
-    case "dialogFilter": {
-      return {
-        emoticon: folder.emoticon ?? null,
-        id: folder.id,
-        kind: "folder",
-        title: folder.title.text,
-      };
-    }
+    case "dialogFilter":
     case "dialogFilterChatlist": {
       return {
         emoticon: folder.emoticon ?? null,
         id: folder.id,
-        kind: "shared_folder",
+        kind: folder._ === "dialogFilter" ? "folder" : "shared_folder",
         title: folder.title.text,
       };
     }
@@ -329,6 +322,46 @@ export const fitList = <T, R extends object>(
     }
   }
   return cutTo(under);
+};
+
+/** One chat's unread mentions and reactions, as presented messages. */
+export interface UnreadChat<M> {
+  readonly chat: object;
+  readonly mentions: readonly M[];
+  readonly reactions: readonly M[];
+}
+
+/**
+ * `fitList` over whole chats. When even the first is over the cap, its
+ * messages are cut instead, taking both lists in turn.
+ */
+export const fitUnread = <M>(chats: readonly UnreadChat<M>[]) => {
+  const whole = fitList(chats, (kept) => ({ chats: kept }));
+  const [first] = chats;
+  if (first === undefined || whole.chats.length > 0) {
+    return whole;
+  }
+  const { chat, mentions, reactions } = first;
+  const longest = Math.max(mentions.length, reactions.length);
+  const entries = Array.from({ length: longest }, (_, at) => [
+    ...mentions
+      .slice(at, at + 1)
+      .map((message) => ({ mention: true, message })),
+    ...reactions
+      .slice(at, at + 1)
+      .map((message) => ({ mention: false, message })),
+  ]).flat();
+  const listOf = (
+    kept: readonly (typeof entries)[number][],
+    mention: boolean
+  ) =>
+    kept.flatMap((entry) => (entry.mention === mention ? [entry.message] : []));
+  return fitList(entries, (kept) => ({
+    chats: [
+      { chat, mentions: listOf(kept, true), reactions: listOf(kept, false) },
+    ],
+    ...(chats.length > 1 && { truncated: true }),
+  }));
 };
 
 /**

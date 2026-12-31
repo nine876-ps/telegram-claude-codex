@@ -15,6 +15,7 @@ import type { GroupFileKind } from "../db";
 import { promptCopy, t } from "../i18n";
 import { logError, logInfo } from "../log";
 import { tg } from "../telegram/bridge";
+import { downloadTelegramFile } from "../telegram/download-file";
 import type { HandlerDeps, PromptRouting, RunPipeline } from "./deps";
 import { buildPromptWithReplyContext, logRejection } from "./helpers";
 import { isPdf, pdfTextLine, startPdfText } from "./pdf-text";
@@ -36,7 +37,8 @@ const ATTACHED_PHOTO = "See the attached photo.";
 const ATTACHED_PHOTOS = "See the attached photos.";
 
 const BYTES_PER_KB = 1024;
-const MAX_UPLOAD_MB = 50;
+/** The Bot API's own limit: `getFile` refuses anything larger. */
+const MAX_UPLOAD_MB = 20;
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * BYTES_PER_KB * BYTES_PER_KB;
 
 /** What the user is told when an upload is over the cap. */
@@ -50,28 +52,16 @@ export class UploadTooLargeError extends Error {
   }
 }
 
-/** The Bot API's own limit: `getFile` refuses anything larger. */
-const TELEGRAM_DOWNLOAD_MAX_MB = 20;
-const TELEGRAM_DOWNLOAD_MAX_BYTES =
-  TELEGRAM_DOWNLOAD_MAX_MB * BYTES_PER_KB * BYTES_PER_KB;
-
-/**
- * Whether a file of `bytes` (unknown counts as fitting) can be fetched at
- * all: under both the bot's upload cap and Telegram's download limit.
- */
+/** Whether a file of `bytes` (unknown counts as fitting) can be fetched. */
 export const withinDownloadCap = (bytes: number | undefined) =>
-  bytes === undefined ||
-  bytes <= Math.min(MAX_UPLOAD_BYTES, TELEGRAM_DOWNLOAD_MAX_BYTES);
+  bytes === undefined || bytes <= MAX_UPLOAD_BYTES;
 
 /** Refuse an oversized upload before it is downloaded, transcribed or stored. */
 export const assertWithinUploadCap = (bytes: number | undefined) => {
-  if (bytes !== undefined && bytes > MAX_UPLOAD_BYTES) {
+  if (bytes !== undefined && !withinDownloadCap(bytes)) {
     throw new UploadTooLargeError(bytes);
   }
 };
-
-/** What a sender reads when their runs here have no tool to open a file. */
-const filesUnreadableText = () => t().uploads.unreadable;
 
 /**
  * Whether this sender's runs here can open a saved file. A provider that
@@ -120,7 +110,11 @@ const firstOfAlbum = (mediaGroupId: string | undefined) => {
 interface MediaGroupEntry {
   caption: string;
   ctx: Context;
-  photos: { fileId: string; filename: string }[];
+  photos: {
+    fileId: string;
+    fileSize: number | undefined;
+    filename: string;
+  }[];
   /** Ends the pending-work entry that holds a shutdown until the flush ran. */
   settle: () => void;
   timer: ReturnType<typeof setTimeout>;
@@ -149,6 +143,8 @@ export interface SavedUpload {
 interface SaveUploadInput {
   ctx: Context;
   fileId?: string;
+  /** What the message says the file weighs. */
+  fileSize?: number;
   filename: string;
   kind: UploadKind;
   messageId?: number;
@@ -156,12 +152,13 @@ interface SaveUploadInput {
 
 /**
  * The bytes of a Telegram file: the one `fileId` names, else the message's
- * own. Refused over the upload cap, before and after the download.
+ * own. Refused over the upload cap, before `getFile` and after the download.
  */
 const downloadAttachment = async (
   token: string,
-  input: { ctx: Context; fileId?: string }
+  input: { ctx: Context; fileId?: string; fileSize?: number }
 ) => {
+  assertWithinUploadCap(input.fileSize);
   const { fileId } = input;
   // No retry: the update waits on this call.
   const file =
@@ -171,15 +168,7 @@ const downloadAttachment = async (
           retry: false,
         });
   assertWithinUploadCap(file.file_size);
-  if (file.file_path === undefined) {
-    throw new Error("Telegram returned an attachment without file_path");
-  }
-  const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Telegram attachment download failed with ${res.status}`);
-  }
-  const buffer = Buffer.from(await res.arrayBuffer());
+  const buffer = await downloadTelegramFile(token, file.file_path);
   assertWithinUploadCap(buffer.byteLength);
   return buffer;
 };
@@ -352,6 +341,7 @@ export const saveRepliedAttachment = async (
     return await saveUploadedFile(deps, {
       ctx,
       fileId: replied.document.file_id,
+      fileSize: replied.document.file_size,
       filename,
       kind: "document",
       messageId: replied.message_id,
@@ -364,6 +354,7 @@ export const saveRepliedAttachment = async (
   return await saveUploadedFile(deps, {
     ctx,
     fileId: photo.file_id,
+    fileSize: photo.file_size,
     filename: `photo_${replied.message_id}.jpg`,
     kind: "photo",
     messageId: replied.message_id,
@@ -439,6 +430,7 @@ export const registerUploadHandlers = (
         const saved = await saveUploadedFile(deps, {
           ctx,
           fileId: photo.fileId,
+          fileSize: photo.fileSize,
           filename: photo.filename,
           kind: "photo",
         });
@@ -506,7 +498,7 @@ export const registerUploadHandlers = (
       return;
     }
     if (!(await canOpenFiles(ctx))) {
-      await ctx.reply(filesUnreadableText());
+      await ctx.reply(t().uploads.unreadable);
       return;
     }
     const filename = ctx.message.document.file_name ?? `file_${Date.now()}`;
@@ -514,6 +506,7 @@ export const registerUploadHandlers = (
     try {
       const saved = await saveUploadedFile(deps, {
         ctx,
+        fileSize: ctx.message.document.file_size,
         filename,
         kind: "document",
       });
@@ -543,7 +536,7 @@ export const registerUploadHandlers = (
     }
     if (!(await canOpenFiles(ctx))) {
       if (firstOfAlbum(ctx.message.media_group_id)) {
-        await ctx.reply(filesUnreadableText());
+        await ctx.reply(t().uploads.unreadable);
       }
       return;
     }
@@ -564,7 +557,11 @@ export const registerUploadHandlers = (
       const existing = mediaGroupBuffers.get(mediaGroupId);
       if (existing) {
         clearTimeout(existing.timer);
-        existing.photos.push({ fileId: largest.file_id, filename });
+        existing.photos.push({
+          fileId: largest.file_id,
+          fileSize: largest.file_size,
+          filename,
+        });
         const caption = ctx.message.caption ?? "";
         if (caption.length > 0) {
           existing.caption = caption;
@@ -580,7 +577,9 @@ export const registerUploadHandlers = (
       mediaGroupBuffers.set(mediaGroupId, {
         caption: ctx.message.caption ?? "",
         ctx,
-        photos: [{ fileId: largest.file_id, filename }],
+        photos: [
+          { fileId: largest.file_id, fileSize: largest.file_size, filename },
+        ],
         settle: () => {
           settled.resolve();
         },
@@ -595,6 +594,7 @@ export const registerUploadHandlers = (
       const saved = await saveUploadedFile(deps, {
         ctx,
         fileId: largest.file_id,
+        fileSize: largest.file_size,
         filename,
         kind: "photo",
       });

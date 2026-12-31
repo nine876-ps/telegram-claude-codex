@@ -1,69 +1,45 @@
 #!/usr/bin/env bun
-// Transcribe the sound of an audio or video file with Groq Whisper, for a run
-// that has to know what a clip says without being able to listen to it.
+// Transcribe the sound of an audio or video file, for a run that has to know
+// what a clip says without being able to listen to it. The engine is the one
+// the owner picked in /settings (`transcriber`); when it cannot run or fails,
+// Groq takes over if it has a key, and stderr says why.
 //
 //   bun transcribe-audio.ts --path <absolute file path>
 //
 // stdout is the transcript alone. A file with no audio track prints nothing
-// and exits 0; stderr says so. Without GROQ_API_KEY it exits 1 and says so.
+// and exits 0; stderr says so. With no engine ready it exits 1 and says so.
 // ffmpeg first cuts the track down to mono 16 kHz 32 kbit/s MP3, which keeps
 // about 100 minutes under Groq's 25 MB upload limit.
 
-import { rm, stat } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { BunRuntime } from "@effect/platform-bun";
+import { SettingsRepo } from "@workspace/db";
 import { AppConfig } from "@workspace/env/bot";
-import { spawn } from "bun";
-import { Console, Effect, Option, Redacted, Schema } from "effect";
+import { Console, Duration, Effect, Option } from "effect";
 
-const GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
-const MODEL = "whisper-large-v3-turbo";
-const BYTES_PER_MB = 1_048_576;
-const GROQ_MAX_MB = 25;
-const GROQ_MAX_BYTES = GROQ_MAX_MB * BYTES_PER_MB;
-/** How much of a failing tool's stderr or Groq's error body to show. */
-const DETAIL_CHARS = 400;
-const TIMEOUT = "3 minutes";
+import {
+  canTranscribe,
+  cloudflareEngine,
+  codexEngine,
+  customEngine,
+  groqEngine,
+  hexEngine,
+  parseTranscriber,
+  ready,
+  transcribeOn,
+  TranscriptionError,
+} from "../src/transcribe";
+import type { Engine, Engines } from "../src/transcribe";
+import { DbCliLive, quietLogger, readFlag, refuse } from "./lib/db-cli";
+import { run } from "./lib/run-binary";
 
-/** The command refused its input or a step failed; the message goes to stderr. */
-// oxlint-disable-next-line unicorn/throw-new-error -- a class factory, not a throw
-class TranscribeFailure extends Schema.TaggedError<TranscribeFailure>()(
-  "TranscribeFailure",
-  { message: Schema.String }
-) {}
-
-const fail = (message: string) => new TranscribeFailure({ message });
-
-/** Read a `--flag value` pair from argv; undefined when absent. */
-const readFlag = (flag: string) => {
-  const idx = process.argv.indexOf(flag);
-  return idx === -1 ? undefined : process.argv[idx + 1];
-};
-
-/** Run a binary to completion; its stdout on exit 0, a failure otherwise. */
-const run = (cmd: string[]) =>
-  Effect.tryPromise({
-    catch: () => fail(`${cmd[0]} could not be started; is it installed?`),
-    try: async () => {
-      const proc = spawn({ cmd, stderr: "pipe", stdout: "pipe" });
-      const [code, out, err] = await Promise.all([
-        proc.exited,
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-      ]);
-      return { code, err, out };
-    },
-  }).pipe(
-    Effect.flatMap(({ code, err, out }) =>
-      code === 0
-        ? Effect.succeed(out)
-        : Effect.fail(
-            fail(`${cmd[0]} exited ${code}: ${err.trim().slice(-DETAIL_CHARS)}`)
-          )
-    )
-  );
+/** A long clip takes Groq longer than a voice note does. */
+const GROQ_TIMEOUT_MINUTES = 3;
+/** Room for ffmpeg, the picked engine and Groq after it. */
+const TIMEOUT = "7 minutes";
 
 const hasAudio = (file: string) =>
   run([
@@ -110,84 +86,90 @@ const extractAudio = (file: string) =>
       })
   );
 
-const GroqResponse = Schema.Struct({ text: Schema.String });
+/** The engine picked in /settings; an unreadable table is Groq. */
+const pickedEngine = Effect.flatMap(SettingsRepo, (settings) =>
+  settings.get("transcriber")
+).pipe(
+  Effect.map((raw) => parseTranscriber(Option.getOrUndefined(raw))),
+  Effect.provide(DbCliLive),
+  Effect.catchCause((cause) =>
+    Effect.as(
+      Effect.logWarning("transcriber setting read failed, using Groq", cause),
+      "groq" as const
+    )
+  )
+);
 
-const transcribe = Effect.fn("transcribeAudio.groq")(function* transcribe(
-  audio: string,
-  apiKey: Redacted.Redacted
-) {
-  const { size } = yield* Effect.promise(async () => await stat(audio));
-  if (size > GROQ_MAX_BYTES) {
-    return yield* fail(
-      `audio is ${Math.round(size / BYTES_PER_MB)} MB after compression; Groq takes ${GROQ_MAX_MB} MB at most`
-    );
-  }
-  const body = new FormData();
-  body.append("file", Bun.file(audio), path.basename(audio));
-  body.append("model", MODEL);
-  const response = yield* Effect.tryPromise({
-    catch: (cause) => fail(`Groq request failed: ${String(cause)}`),
-    try: async (signal) =>
-      await fetch(GROQ_URL, {
-        body,
-        headers: { Authorization: `Bearer ${Redacted.value(apiKey)}` },
-        method: "POST",
-        signal,
-      }),
-  });
-  if (!response.ok) {
-    const detail = yield* Effect.promise(async () => await response.text());
-    return yield* fail(
-      `Groq answered ${response.status}: ${detail.slice(0, DETAIL_CHARS)}`
-    );
-  }
-  const decoded = yield* Effect.tryPromise({
-    catch: () => fail("Groq answered without a transcript"),
-    try: async () => {
-      const json: unknown = await response.json();
-      return Schema.decodeUnknownSync(GroqResponse)(json);
-    },
-  });
-  return decoded.text.trim();
-});
+/**
+ * The account's session file belongs to the bot process, and a second client
+ * on it would fight the bot over it.
+ */
+const botOnly: Engine = Effect.succeed(
+  ready(
+    () =>
+      new TranscriptionError({
+        engine: "telegram",
+        reason: "it runs only inside the bot process",
+      })
+  )
+);
 
 const main = Effect.gen(function* main() {
-  const file = readFlag("--path");
+  const file = readFlag(process.argv, "--path");
   if (file === undefined || !path.isAbsolute(file)) {
-    return yield* fail(
+    return yield* refuse(
       "usage: bun transcribe-audio.ts --path <absolute audio or video path>"
     );
   }
-  const { groqApiKey } = yield* AppConfig;
-  if (Option.isNone(groqApiKey)) {
-    return yield* fail(
-      "voice transcription is off: set GROQ_API_KEY in the bot's .env (a key from console.groq.com)"
+  const cfg = yield* AppConfig;
+  const engines: Engines = {
+    cloudflare: cloudflareEngine(cfg.transcribe.cloudflare),
+    codex: codexEngine,
+    custom: customEngine(cfg.transcribe.custom),
+    groq: groqEngine(cfg.groqApiKey, Duration.minutes(GROQ_TIMEOUT_MINUTES)),
+    hex: hexEngine(cfg.transcribe.hex),
+    telegram: botOnly,
+  };
+  const picked = yield* pickedEngine;
+  if (!(yield* canTranscribe(engines, picked))) {
+    return yield* refuse(
+      "voice transcription is off: set GROQ_API_KEY in the bot's .env (a key from console.groq.com), or set up another engine and pick it in /settings"
     );
   }
   const exists = yield* Effect.promise(
     async () => await Bun.file(file).exists()
   );
   if (!exists) {
-    return yield* fail(`no such file: ${file}`);
+    return yield* refuse(`no such file: ${file}`);
   }
   if (!(yield* hasAudio(file))) {
     return yield* Console.error("no audio track");
   }
   const audio = yield* extractAudio(file);
-  const text = yield* transcribe(audio, groqApiKey.value);
-  return yield* Console.log(text);
+  const bytes = yield* Effect.promise(
+    async () => await Bun.file(audio).bytes()
+  );
+  const text = yield* transcribeOn({
+    audio: { bytes, filename: path.basename(audio) },
+    engines,
+    picked,
+  });
+  return yield* Console.log(text.trim());
 }).pipe(
   Effect.scoped,
   Effect.timeoutOrElse({
     duration: TIMEOUT,
-    orElse: () => Effect.fail(fail(`timed out after ${TIMEOUT}`)),
+    orElse: () => refuse(`timed out after ${TIMEOUT}`),
   }),
-  Effect.catchTag("TranscribeFailure", (failure) =>
-    Console.error(failure.message).pipe(
-      Effect.andThen(Effect.sync(() => process.exit(1)))
-    )
+  Effect.catchTag(
+    ["CliFailure", "TranscriptionError", "TranscriptionOff"],
+    (failure) =>
+      Console.error(failure.message).pipe(
+        Effect.andThen(Effect.sync(() => process.exit(1)))
+      )
   ),
-  Effect.provide(AppConfig.layer)
+  Effect.provide(AppConfig.layer),
+  Effect.provide(quietLogger)
 );
 
 BunRuntime.runMain(main);

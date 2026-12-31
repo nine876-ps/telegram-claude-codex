@@ -10,7 +10,14 @@ Never put a comment on the same line as a value. systemd keeps a trailing `# ...
 | --- | --- | --- |
 | `BOT_TOKEN` | yes | BotFather token. |
 | `ALLOWED_USER_ID` | yes | Your numeric Telegram id. The only owner. |
-| `GROQ_API_KEY` | no | [Groq](https://console.groq.com) key for voice transcription. Unset or blank: voice is off, a voice note in a private chat gets a short notice, groups get nothing. |
+| `GROQ_API_KEY` | no | [Groq](https://console.groq.com) key for voice transcription, the default engine and the fallback of the others. With no engine ready, voice is off: a voice note in a private chat gets a short notice, groups get nothing. |
+| `TRANSCRIBE_URL` | no | Base URL of a server with OpenAI's `POST /audio/transcriptions`, e.g. `http://127.0.0.1:8080/v1`. For the Own server engine. A value that is not an http(s) URL stops the bot at boot. |
+| `TRANSCRIBE_MODEL` | no | Model name sent to that server. Needed together with the URL. |
+| `TRANSCRIBE_API_KEY` | no | The server's key. Leave it out if the server has none. |
+| `TRANSCRIBE_CLOUDFLARE_ACCOUNT_ID` | no | Account id for the Cloudflare engine. |
+| `TRANSCRIBE_CLOUDFLARE_TOKEN` | no | API token of that account with the Workers AI permission. |
+| `HEX_BIN` | no | Path or name of the [Hex](../README.md#hex) command. Default `hex`. |
+| `HEX_MODEL` | no | Hex model. Default `parakeet_v3`. Install it first: `hex model install <id>`. |
 | `WORK_DIR` | yes | Where all runs work, e.g. `/home/bot/workspace`. This repo is cloned at `<WORK_DIR>/owner-telegram-bot`. |
 | `ELEVENLABS_API_KEY` | no | [ElevenLabs](https://elevenlabs.io) key for voice replies. Pick voice and model in `/settings` → Voice replies. Needs `ffmpeg`. |
 
@@ -44,16 +51,15 @@ The bot hides a tier your account does not offer. For example, a ChatGPT Go logi
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `DEFAULT_TZ` | `Europe/Sofia` | IANA zone for new reminders. An unknown zone stops the bot. `/settings` → Time zone overrides it. |
-| `MAX_CONCURRENT_RUNS` | `4` | Runs at once. `/settings` → Tasks at once overrides it. |
+| `MAX_CONCURRENT_RUNS` | `4` | Runs at once, at least 1. A lower value stops the bot. `/settings` → Tasks at once overrides it. |
 | `MAX_BACKGROUND_RUNS` | `3` | Conversations that may wait on background work at once. Each one keeps its Claude process: about 110 MB, or about 325 MB with the account's MCP servers. Past the limit, a conversation does not wait and the bot says so. |
 
 ## Executor
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `EXECUTOR_MCP_URL` | unset | [Executor](https://executor.sh) MCP endpoint. v1: `https://executor.sh/<org>/mcp`. v2: `https://mcp.executor.sh/org/<org>/mcp`. |
-| `EXECUTOR_API_KEY` | unset | A v1 API key, or a v2 personal access token (`exp_…`). |
-| `EXECUTOR_VERSION` | `v2` for `mcp.executor.sh`, else `v1` | Set it for a self-hosted Executor. |
+| `EXECUTOR_MCP_URL` | unset | [Executor](https://executor.sh) MCP endpoint, for example `https://mcp.executor.sh/org/<org>/mcp`. |
+| `EXECUTOR_API_KEY` | unset | A personal access token (`exp_…`). |
 
 Executor needs both the URL and the key. A run that gets Executor is told to search it for a service's tool before it calls the service directly.
 

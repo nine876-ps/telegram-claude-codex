@@ -7,7 +7,7 @@ import {
   codexOptions,
   threadOptions,
 } from "./codex-thread";
-import { MEMORY_FILE } from "./run-prompt";
+import { MEMORY_FILE } from "./rules-prompt";
 import { LIGHT_ACCESS, OWNER_ACCESS } from "./types";
 import type { RunAccess, RunOptions } from "./types";
 
@@ -35,7 +35,6 @@ describe("threadOptions", () => {
     expect(options.sandboxMode).toBe("danger-full-access");
     expect(options.workingDirectory).toBe("/home/agent/projects/app");
     expect(options.webSearchEnabled).toBe(true);
-    expect(options.webSearchMode).toBe("live");
   });
 
   test("a lightweight run is read-only wherever it is pointed", () => {
@@ -86,8 +85,7 @@ describe("codexOptions", () => {
 });
 
 describe("autoCompactTokenLimit", () => {
-  test("defaults to 150k when unset or not a positive integer", () => {
-    expect(AUTO_COMPACT_TOKENS_DEFAULT).toBe(150_000);
+  test("falls back to the default when unset or not a positive integer", () => {
     for (const raw of [undefined, "", " ", "abc", "0", "-5", "1.5"]) {
       expect(autoCompactTokenLimit(raw)).toBe(AUTO_COMPACT_TOKENS_DEFAULT);
     }

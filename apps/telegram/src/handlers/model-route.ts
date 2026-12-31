@@ -57,13 +57,6 @@ export interface RoutedRun {
   unstored?: true;
 }
 
-/**
- * The slug for a tier, or the fallback tier's, or — if the provider declares
- * no tier at all — nothing, which leaves the provider's default in place.
- */
-const slugFor = (provider: ProviderId, tier: ModelTier) =>
-  tierModel(provider, tier) ?? tierModel(provider, ROUTER_FALLBACK.tier);
-
 /** The owner's `min_model`, read now; a failed read is the default floor. */
 const minTier = Effect.tryPromise(
   async () => await readCached("min_model")
@@ -151,7 +144,7 @@ const pickFor = (input: {
     wanted.models[provider] ??
     (tier === undefined || tier === PROVIDER_DEFAULT
       ? defaultSlug(provider)
-      : slugFor(provider, tier));
+      : tierModel(provider, tier));
   const level = wanted.effort === AUTO ? routed?.effort : wanted.effort;
   const effort =
     kept.effort ??
@@ -289,6 +282,31 @@ export const taskRunFor = async (input: {
   }
 };
 
+/** A stored slug as the provider can run it now; see `resolveStored`. */
+const currentModel = (provider: ProviderId, stored: string) => {
+  const target = getProvider(provider);
+  return target.resolveStored(stored) ?? target.defaultModel();
+};
+
+/**
+ * The model a `main` run of this conversation would get without asking the
+ * router; undefined when the router decides it, from words not there yet.
+ */
+export const settledModelFor = Effect.fn("settledModelFor")(function* (
+  state: RouteState,
+  runDir?: RunDir
+) {
+  const provider = state.activeProvider;
+  const kept = yield* threadPickFor(state, runDir);
+  if (kept.model !== undefined) {
+    return currentModel(provider, kept.model);
+  }
+  const wanted = yield* wantedBy(state.userId);
+  return wanted.model === AUTO && wanted.models[provider] === undefined
+    ? undefined
+    : pickFor({ kept, provider, routed: undefined, wanted }).model;
+});
+
 /** Routes a `main` run's conversation; see `runModelFor`. */
 const mainRunModel = Effect.fn("runModelFor")(function* (args: {
   routing: PromptRouting;
@@ -300,10 +318,9 @@ const mainRunModel = Effect.fn("runModelFor")(function* (args: {
   if (stored.effort !== undefined && stored.model !== undefined) {
     // The same pick as the provider can run it now: a slug it has since
     // dropped moves to its family's current one, else to its default.
-    const target = getProvider(state.activeProvider);
     const kept: RoutedRun = {
       effort: stored.effort,
-      model: target.resolveStored(stored.model) ?? target.defaultModel(),
+      model: currentModel(state.activeProvider, stored.model),
     };
     return kept;
   }

@@ -20,6 +20,7 @@ import {
   describeScheduleIssue,
   isTaskSessionMode,
   isTaskType,
+  parseTaskFlag,
   TASK_SESSION_MODES,
   TaskService,
   taskStampFromEnv,
@@ -42,9 +43,11 @@ import {
 import {
   COMMAND_INDEX,
   hasFlag,
+  idFlag,
   orRefuse,
   readFlag,
   refuse,
+  requiredFlag,
   runDbCli,
 } from "./lib/db-cli";
 
@@ -52,13 +55,13 @@ const USAGE = [
   "Usage:",
   "  tasks-cli.ts list",
   "  tasks-cli.ts add --title <t> --cron '<m h dom mon dow>' --tz <IANA> --type <prompt|script> --payload <text> [--project <dir>] [--chat <id>] [--thread <id>] [--raw] [--disabled] [--provider <p>] [--model <tier>] [--effort <level>] [--session <fresh|own|route>]",
-  "  tasks-cli.ts update --id <id> [--title <t>] [--cron <c>] [--tz <z>] [--payload <p>] [--project <dir>] [--chat <id|none>] [--thread <id|none>] [--enabled <true|false>] [--raw <true|false>] [--provider <p|auto>] [--model <tier|auto>] [--effort <level|auto>] [--session <fresh|own|route>] [--reset-session]",
+  "  tasks-cli.ts update --id <id> [--title <t>] [--cron <c>] [--tz <z>] [--payload <p>] [--project <dir>] [--chat <id|none>] [--thread <id|none>] [--enabled <true|false>] [--raw [true|false]] [--provider <p|auto>] [--model <tier|auto>] [--effort <level|auto>] [--session <fresh|own|route>] [--reset-session]",
   "",
   "Without --chat a task is silent: its output is dropped and only failures reach the owner.",
   "--chat none clears the chat and topic; --thread none clears only the topic.",
   `A prompt task runs on its writer's /settings defaults. --provider (${PROVIDER_IDS.join(", ")}), --model (${MODEL_TIERS.join(", ")}) and --effort (${ROUTED_EFFORTS.join(", ")}) set its own; auto follows the defaults again.`,
   "--session own keeps one conversation of the task's own across fires; --session route runs each fire in the conversation of --chat (and --thread), which must be the writer's own private chat or the workspace. --reset-session starts a kept conversation over.",
-  "On a script task a mode makes it a gate: its output becomes the model's instruction and the model's answer the report. --session fresh on a gated script needs a --payload that works without taskState.",
+  "On a script task a mode makes it a gate: the prompt it returns becomes the model's instruction and the model's answer the report. --session fresh on a gated script needs a --payload that works without taskState.",
   "  tasks-cli.ts delete --id <id>",
 ].join("\n");
 
@@ -69,31 +72,18 @@ const USAGE = [
  */
 const stamp = taskStampFromEnv(process.env);
 
-/** A required flag, or a refusal naming it. */
-const required = (argv: readonly string[], flag: string) => {
-  const value = readFlag(argv, flag);
-  return value === undefined
-    ? refuse(`${flag} is required.\n\n${USAGE}`)
-    : Effect.succeed(value);
-};
-
-/** The target task id, validated. */
-const readId = (argv: readonly string[]) => {
-  const raw = readFlag(argv, "--id");
-  const parsed = Number(raw);
-  return raw !== undefined && Number.isSafeInteger(parsed) && parsed > 0
-    ? Effect.succeed(parsed)
-    : refuse("--id must be a task id");
-};
+const required = requiredFlag(USAGE);
+const readId = idFlag("--id must be a task id");
 
 /** An optional safe integer route id; none when the flag is absent. */
 const readRouteId = (argv: readonly string[], flag: string) => {
-  const raw = readFlag(argv, flag);
-  if (raw === undefined) {
+  if (!hasFlag(argv, flag)) {
     return Effect.succeedNone;
   }
+  // `Number` reads a blank as 0.
+  const raw = readFlag(argv, flag)?.trim() ?? "";
   const parsed = Number(raw);
-  return Number.isSafeInteger(parsed)
+  return raw.length > 0 && Number.isSafeInteger(parsed)
     ? Effect.succeedSome(parsed)
     : refuse(`${flag} must be a safe integer`);
 };
@@ -109,10 +99,20 @@ const readRouteEdit = Effect.fn(function* readRouteEdit(
   return Option.getOrUndefined(yield* readRouteId(argv, flag));
 });
 
-/** A `--flag true|false` tri-state: undefined when the flag is absent. */
-const readBool = (argv: readonly string[], flag: string) => {
+/**
+ * A `--flag true|false` tri-state: undefined when the flag is absent. `bare`
+ * is what the flag means with no value; without one it needs a value.
+ */
+const readBool = (argv: readonly string[], flag: string, bare?: boolean) => {
+  if (!hasFlag(argv, flag)) {
+    return Effect.undefined;
+  }
   const raw = readFlag(argv, flag);
-  return raw === undefined ? undefined : raw === "true" || raw === "1";
+  const value =
+    raw === undefined || raw.startsWith("--") ? bare : parseTaskFlag(raw);
+  return value === undefined
+    ? refuse(`${flag} must be one of: true, false, 1, 0, yes, no`)
+    : Effect.succeed(value);
 };
 
 /** The `--type` flag, validated; none when it is not being set. */
@@ -293,7 +293,7 @@ const add = Effect.fn(function* add(argv: readonly string[]) {
         payload: yield* required(argv, "--payload"),
         project: readFlag(argv, "--project"),
         provider: choice.provider ?? undefined,
-        raw: hasFlag(argv, "--raw"),
+        raw: (yield* readBool(argv, "--raw", true)) ?? false,
         sessionMode,
         threadId: Option.getOrUndefined(yield* readRouteId(argv, "--thread")),
         title: yield* required(argv, "--title"),
@@ -328,10 +328,10 @@ const update = Effect.fn(function* update(argv: readonly string[]) {
         ...(yield* readRunChoice(argv)),
         chatId,
         cron: readFlag(argv, "--cron"),
-        enabled: readBool(argv, "--enabled"),
+        enabled: yield* readBool(argv, "--enabled"),
         payload: readFlag(argv, "--payload"),
         project: readFlag(argv, "--project"),
-        raw: readBool(argv, "--raw"),
+        raw: yield* readBool(argv, "--raw", true),
         resetSession: hasFlag(argv, "--reset-session"),
         sessionMode,
         threadId,

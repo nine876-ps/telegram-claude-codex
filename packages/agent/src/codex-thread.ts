@@ -48,7 +48,6 @@ export const CODEX_CAPABILITIES = {
   // Every rollout lives in one `~/.codex/sessions`, which the view leaves out.
   sessionsInView: false,
   telegramAccount: true,
-  thinking: true,
 } as const satisfies ProviderCapabilities & ProviderWiring;
 
 /**
@@ -158,9 +157,6 @@ export const threadOptions = (opts: RunOptions): ThreadOptions => {
     webSearchEnabled: opts.access.webSearch,
     workingDirectory: opts.projectDir,
   };
-  if (opts.access.webSearch) {
-    options.webSearchMode = "live";
-  }
   // A light run arrives already pinned to `lightPick` by `runAgent`.
   // `DEFAULT_MODEL` leaves the Codex default in place.
   if (isSet(opts.model) && opts.model !== DEFAULT_MODEL) {
@@ -317,10 +313,7 @@ export const codexOptions = (input: {
             default_tools_approval_mode: "approve",
           },
         };
-  const configuredServers = mcp ? { ...mcp } : {};
-  if (memoryServer) {
-    Object.assign(configuredServers, memoryServer);
-  }
+  const configuredServers = { ...mcp, ...memoryServer };
   if (withAccount) {
     Object.assign(configuredServers, {
       telegram_account: {

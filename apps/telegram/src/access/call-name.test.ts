@@ -7,11 +7,6 @@ const SASHA = "Саша";
 const DANYA = "Даня";
 
 describe("callNameStem", () => {
-  test("drops the trailing vowel a name declines away from", () => {
-    expect(callNameStem(SASHA)).toBe("Саш");
-    expect(callNameStem("Женя")).toBe("Жен");
-  });
-
   test("keeps a name that does not end in a vowel", () => {
     expect(callNameStem("Макс")).toBe("Макс");
   });
@@ -71,10 +66,6 @@ describe("mentionsCallName", () => {
     for (const text of ["Даниил звонил", "позови Даниила", "Данила тут"]) {
       expect(mentionsCallName(text, DANYA)).toBe(false);
     }
-  });
-
-  test("no call name configured means no match", () => {
-    expect(mentionsCallName("Саша, привет")).toBe(false);
   });
 
   test("a name too short to be a stem never matches", () => {

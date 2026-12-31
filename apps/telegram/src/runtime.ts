@@ -39,10 +39,6 @@ const loggingLayer = Layer.mergeAll(
   telemetryLayer.pipe(Layer.provide(loggerLayer))
 );
 
-/**
- * Infrastructure layer: config, logging (+ optional OTLP forwarder), and the
- * Bun platform services (FileSystem, Path, etc.) the rest builds on.
- */
 const infraLayer = Layer.mergeAll(
   AppConfig.layer,
   loggingLayer,
@@ -63,7 +59,6 @@ const coreLayer = Layer.mergeAll(
   DbLive,
   TelegramBot.layer,
   Observability.layer,
-  TranscribeService.layer,
   // One client per process: this is the only ManagedRuntime, so every judgment
   // the bot makes on Jev shares the layer built in its scope.
   TypeSafeAi.layer,
@@ -104,6 +99,8 @@ const accountLayer = AccountMcpServerLive.pipe(
  * the account layer below it.
  */
 const appLayer = RunRegistry.layer.pipe(
+  // Voice to text, over the settings its engine is picked in.
+  Layer.provideMerge(TranscribeService.layer),
   Layer.provideMerge(accountLayer),
   // Notices to a target, over the bot and the settings it reads them from.
   Layer.provideMerge(NotifyService.layer),
@@ -117,5 +114,3 @@ const appLayer = RunRegistry.layer.pipe(
  * through runPromise, and the main program disposes it as its last finalizer.
  */
 export const runtime = ManagedRuntime.make(appLayer);
-export const { runPromise } = runtime;
-export const { runFork } = runtime;

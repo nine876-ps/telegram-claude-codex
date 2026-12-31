@@ -1,4 +1,5 @@
 import {
+  EXECUTE_MAX_CODE_CHARS,
   isRestartCut,
   SKIP_OUTPUT,
   TASK_FAILED_PREFIX,
@@ -10,7 +11,7 @@ import { Option, Schema } from "effect";
 import { t } from "../i18n";
 import { withDetail } from "../telegram/errors";
 import type { RouteRunEnd } from "./route-run";
-import { TaskRunEndSchema } from "./run-failed";
+import { TaskRunFailed } from "./run-failed";
 import type { TaskRunEnd } from "./run-failed";
 
 /**
@@ -86,36 +87,18 @@ export interface RunnerDeps {
 /** Indentation of a structured result rendered as JSON. */
 const JSON_INDENT = 2;
 
-/**
- * Exact script output that records a successful run without notifying, or,
- * for a gated script, without a model run: the bot's one `SKIP_OUTPUT`,
- * which an API run under `agent` delivery answers too.
- */
-export const TASK_SKIP_OUTPUT = SKIP_OUTPUT;
-
 /** The longest prompt a gated script may hand its model run. */
 const GATED_PROMPT_MAX_CHARS = 100_000;
-
-/** The largest state a gated script may keep for its next fire, as JSON. */
-const SCRIPT_STATE_MAX_CHARS = 65_536;
 
 /** What the next fire wraps the state in: `const taskState = …;\n`. */
 const STATE_WRAPPER_CHARS = "const taskState = ;\n".length;
 
 /**
- * Room for the state in the next fire's code. An Executor with a code limit
- * (v2) also has to fit the wrapper and the payload in it.
+ * Room for the state in the next fire's code, which also has to fit the wrapper
+ * and the payload in Executor's limit.
  */
-const stateRoom = (
-  task: TaskEntry,
-  outcome: Extract<ExecutionOutcome, { kind: "ok" }>
-) =>
-  outcome.maxCodeChars === undefined
-    ? SCRIPT_STATE_MAX_CHARS
-    : Math.min(
-        SCRIPT_STATE_MAX_CHARS,
-        outcome.maxCodeChars - STATE_WRAPPER_CHARS - task.payload.length
-      );
+const stateRoom = (task: TaskEntry) =>
+  EXECUTE_MAX_CODE_CHARS - STATE_WRAPPER_CHARS - task.payload.length;
 
 const messageOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
@@ -148,16 +131,13 @@ const executionBody = (outcome: Extract<ExecutionOutcome, { kind: "ok" }>) => {
 };
 
 /**
- * What a paused run tells the owner: the handle to continue it with, and on
- * v2, that only Executor's MCP `resume` continues it.
+ * What a paused run tells the owner: the request to answer, which only
+ * Executor's MCP `resume` continues.
  */
 const pausedNotice = (
   outcome: Extract<ExecutionOutcome, { kind: "paused" }>
 ) => {
   const id = outcome.executionId ?? t().tasks.run.unknownId;
-  if (outcome.resume === "rest") {
-    return t().tasks.run.awaitingApproval(id);
-  }
   return outcome.input === true
     ? t().tasks.run.awaitingMcpInput(id, outcome.asks)
     : t().tasks.run.awaitingMcpApproval(id, outcome.asks);
@@ -205,16 +185,8 @@ const abandonedFire = (reason: string): TaskOutcome => ({
  */
 const ranInRoute = (task: TaskEntry, ran: RouteRunEnd): TaskOutcome => {
   if ("abandoned" in ran) {
-    const abandoned: TaskOutcome = {
-      abandoned: true,
-      reason: ran.abandoned,
-      status: "ok",
-      text: "",
-    };
-    if (ran.rebound === true) {
-      abandoned.rebound = true;
-    }
-    return abandoned;
+    const gone = abandonedFire(ran.abandoned);
+    return ran.rebound === true ? { ...gone, rebound: true } : gone;
   }
   if ("refused" in ran) {
     return {
@@ -247,14 +219,6 @@ const ranInRoute = (task: TaskEntry, ran: RouteRunEnd): TaskOutcome => {
   }
   return failed;
 };
-
-/** A `TaskRunFailed` as it reaches the runner, read by shape. */
-const decodeRunFailed = Schema.decodeUnknownOption(
-  Schema.Struct({
-    _tag: Schema.Literal("TaskRunFailed"),
-    end: Schema.optional(TaskRunEndSchema),
-  })
-);
 
 /**
  * A failure a retry would not mend, told at once: the owner stopped it (they
@@ -310,7 +274,8 @@ const firePrompt = async (
       ? ranInRoute(task, await deps.runRoute(task, prompt))
       : answered(task, await deps.runPrompt(task, prompt));
   } catch (error) {
-    const end = Option.getOrUndefined(decodeRunFailed(error))?.end ?? "error";
+    const end =
+      (error instanceof TaskRunFailed ? error.end : undefined) ?? "error";
     return FAILED_RUN[end](task, messageOf(error));
   }
 };
@@ -332,7 +297,7 @@ const fireScript = async (task: TaskEntry, deps: RunnerDeps) => {
       text: titled(task, pausedNotice(outcome)),
     };
   }
-  if (outcome.text.trim() === TASK_SKIP_OUTPUT) {
+  if (outcome.text.trim() === SKIP_OUTPUT) {
     return { status: "ok" as const, text: "" };
   }
   const body = executionBody(outcome);
@@ -344,35 +309,29 @@ const fireScript = async (task: TaskEntry, deps: RunnerDeps) => {
 };
 
 /**
- * The object a gated script may return: a prompt for the model (null for
- * none), a state for its next fire, or both. Any other value is no such
- * object.
+ * The object a gated script may return: a prompt for the model, a state for
+ * its next fire, or both.
  */
 const GateReturn = Schema.Struct({
-  prompt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  prompt: Schema.optionalKey(Schema.Unknown),
   state: Schema.optionalKey(Schema.Unknown),
 });
 
 const decodeGateReturn = Schema.decodeUnknownOption(GateReturn);
 
-/** Any returned object, to tell one with no keys. */
-const decodeAnyObject = Schema.decodeUnknownOption(
-  Schema.Record(Schema.String, Schema.Unknown)
-);
-
 const isString = Schema.is(Schema.String);
 
-/** What Executor echoes for a script that returned `null` or `{}`. */
+/** `prompt` values that ask for nothing, as `changed && text` leaves them. */
+const NO_PROMPT = new Set<unknown>([undefined, null, false, 0, ""]);
+
+/** Returned text that asks for nothing: an empty result written as JSON. */
 const NOTHING_ECHOED = new Set(["{}", "null"]);
 
 /**
  * What a gated script's run handed back: the state to keep and the prompt
- * for the model, read from `structured` before `text`, because Executor may
- * echo a returned object into `text` too. A `{state}` object without a
- * `prompt`, or with a null one, asks for no run, and so do `null` and an
- * object with no keys (JSON drops a `prompt: undefined`). Any other
- * structured value is the prompt when there is no text: a string as it is,
- * anything else as JSON.
+ * for the model. Only a `prompt` field or a returned string asks for a run.
+ * Any other value is data: Executor echoes it into `text` as JSON, so `text`
+ * counts only when there is no structured value.
  */
 const gateOf = (outcome: Extract<ExecutionOutcome, { kind: "ok" }>) => {
   const { structured } = outcome;
@@ -380,32 +339,15 @@ const gateOf = (outcome: Extract<ExecutionOutcome, { kind: "ok" }>) => {
   const state =
     returned?.state === undefined ? undefined : JSON.stringify(returned.state);
   const asked = returned?.prompt;
-  if (asked !== undefined && asked !== null) {
-    return { prompt: asked.trim(), state };
+  if (!NO_PROMPT.has(asked)) {
+    return {
+      prompt: isString(asked) ? asked.trim() : JSON.stringify(asked),
+      state,
+    };
   }
-  // JSON drops a `prompt: undefined`, which leaves an object with no keys.
-  const nothing =
-    structured === null ||
-    Option.exists(
-      decodeAnyObject(structured),
-      (object) => Object.keys(object).length === 0
-    );
-  const text = outcome.text.trim();
-  if (
-    state !== undefined ||
-    asked === null ||
-    nothing ||
-    NOTHING_ECHOED.has(text)
-  ) {
-    return { prompt: "", state };
-  }
-  if (text.length > 0 || structured === undefined) {
-    return { prompt: text, state };
-  }
-  const prompt = isString(structured)
-    ? structured.trim()
-    : JSON.stringify(structured);
-  return { prompt, state };
+  const data = structured !== undefined && !isString(structured);
+  const said = data ? "" : outcome.text.trim();
+  return { prompt: NOTHING_ECHOED.has(said) ? "" : said, state };
 };
 
 /**
@@ -413,7 +355,7 @@ const gateOf = (outcome: Extract<ExecutionOutcome, { kind: "ok" }>) => {
  * with no model, and only when it hands back a prompt does the model run on
  * it, in the task's own session or its chat's. Its output is never
  * prettified or sent as it is: the run's answer is the report. Empty output,
- * `TASK_SKIP_OUTPUT` or a state with no prompt is a quiet, successful fire.
+ * `SKIP_OUTPUT` or data with no prompt is a quiet, successful fire.
  */
 const fireGated = async (
   task: TaskEntry,
@@ -443,7 +385,7 @@ const fireGated = async (
   const { prompt, state } = gateOf(outcome);
   // `undefined` itself has no JSON; a returned `state: undefined` keeps none.
   const scriptState = state === undefined ? {} : { scriptState: state };
-  const room = stateRoom(task, outcome);
+  const room = stateRoom(task);
   if (state !== undefined && state.length > room) {
     return {
       ...failure(
@@ -453,7 +395,7 @@ const fireGated = async (
       gated: true,
     };
   }
-  if (prompt.length === 0 || prompt === TASK_SKIP_OUTPUT) {
+  if (prompt.length === 0 || prompt === SKIP_OUTPUT) {
     return { ...scriptState, gated: true, status: "ok", text: "" };
   }
   if (prompt.length > GATED_PROMPT_MAX_CHARS) {

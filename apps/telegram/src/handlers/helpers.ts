@@ -33,7 +33,7 @@ export const HELPER_CALLBACK_RE =
  * a provider under `prov`, a helper pass under `help`.
  */
 export const MENU_CALLBACK_RE =
-  /^menu:(?<screen>bot|help|home|light|my|prov|voice)(?::(?<arg>[a-z]+))?$/u;
+  /^menu:(?<screen>bot|help|home|light|my|prov|transcriber|voice)(?::(?<arg>[a-z]+))?$/u;
 /**
  * `voice:<field>:<value>` stores a voice reply's model or voice: a model id,
  * or an ElevenLabs voice id, which is mixed case.
@@ -69,10 +69,6 @@ export const CONTEXT_NEW_RE = /^context_new:(?<value>\d+)$/u;
 
 /** Longest quoted slice of the replied-to message added to a prompt. */
 const REPLY_QUOTE_MAX_CHARS = 2000;
-
-/** Escape HTML special characters for Telegram. */
-export const escapeHtml = (text: string) =>
-  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** No-op that swallows errors from best-effort work that is not a Telegram call. */
 export const swallow = () => {

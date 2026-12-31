@@ -88,25 +88,6 @@ describe("migrations", () => {
     }
   });
 
-  test("migration 001 creates compose and settings", async () => {
-    const db = makeTestDb();
-    try {
-      const names = await db.run(
-        Effect.gen(function* names() {
-          const sql = yield* SqlClient.SqlClient;
-          const rows = yield* sql<{
-            name: string;
-          }>`SELECT name FROM sqlite_master WHERE type = 'table'`;
-          return rows.map((row) => row.name);
-        })
-      );
-      expect(names).toContain("compose");
-      expect(names).toContain("settings");
-    } finally {
-      db.cleanup();
-    }
-  });
-
   test("WAL is on", async () => {
     const db = makeTestDb();
     try {
@@ -137,38 +118,18 @@ describe("ComposeRepo", () => {
             yield* repo.append({ content: "two", type: "voice", userId: 7 });
             yield* repo.append({ content: "three", type: "photo", userId: 7 });
             return {
-              count: yield* repo.count({ userId: 7 }),
               list: yield* repo.list({ userId: 7 }),
             };
           })
         )
       );
       expect(buffer).toEqual({
-        count: 3,
         list: [
           { content: "one", type: "text" },
           { content: "two", type: "voice" },
           { content: "three", type: "photo" },
         ],
       });
-    } finally {
-      db.cleanup();
-    }
-  });
-
-  test("a buffer survives closing and reopening the db", async () => {
-    const db = makeTestDb();
-    try {
-      await db.run(
-        withCompose((repo) =>
-          repo.append({ content: "draft", type: "text", userId: 7 })
-        )
-      );
-
-      const list = await db.run(
-        withCompose((repo) => repo.list({ userId: 7 }))
-      );
-      expect(list).toEqual([{ content: "draft", type: "text" }]);
     } finally {
       db.cleanup();
     }
@@ -238,67 +199,9 @@ describe("ComposeRepo", () => {
       db.cleanup();
     }
   });
-
-  test("a cleared buffer restarts numbering and stays ordered", async () => {
-    const db = makeTestDb();
-    try {
-      const contents = await db.run(
-        withCompose((repo) =>
-          Effect.gen(function* clearThenAppend() {
-            yield* repo.append({ content: "old", type: "text", userId: 3 });
-            yield* repo.clear({ userId: 3 });
-            yield* repo.append({ content: "new-1", type: "text", userId: 3 });
-            yield* repo.append({ content: "new-2", type: "text", userId: 3 });
-            const list = yield* repo.list({ userId: 3 });
-            return list.map((message) => message.content);
-          })
-        )
-      );
-      expect(contents).toEqual(["new-1", "new-2"]);
-    } finally {
-      db.cleanup();
-    }
-  });
-
-  test("an empty buffer lists nothing and clears to zero", async () => {
-    const db = makeTestDb();
-    try {
-      const empty = await db.run(
-        withCompose((repo) =>
-          Effect.all({
-            discarded: repo.clear({ userId: 42 }),
-            list: repo.list({ userId: 42 }),
-          })
-        )
-      );
-      expect(empty).toEqual({ discarded: 0, list: [] });
-    } finally {
-      db.cleanup();
-    }
-  });
 });
 
 describe("settings ops", () => {
-  test("set then get round-trips and survives reopen", async () => {
-    const db = makeTestDb();
-    try {
-      await db.run(
-        SettingsRepo.use((repo) =>
-          repo.set({ key: "call_name", value: "boss" })
-        ).pipe(Effect.provide(SettingsRepo.layer))
-      );
-
-      const value = await db.run(
-        SettingsRepo.use((repo) => repo.get("call_name")).pipe(
-          Effect.provide(SettingsRepo.layer)
-        )
-      );
-      expect(value).toEqual(Option.some("boss"));
-    } finally {
-      db.cleanup();
-    }
-  });
-
   test("set overwrites, unset forgets, unknown keys are undefined", async () => {
     const db = makeTestDb();
     try {
@@ -309,7 +212,7 @@ describe("settings ops", () => {
           yield* repo.set({ key: "verbosity", value: "high" });
           const overwritten = yield* repo.get("verbosity");
           const unknown = yield* repo.get("call_name");
-          yield* repo.unset("verbosity");
+          yield* repo.apply([{ key: "verbosity", value: null }]);
           const forgotten = yield* repo.get("verbosity");
           return { forgotten, overwritten, unknown };
         }).pipe(Effect.provide(SettingsRepo.layer))

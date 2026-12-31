@@ -1,0 +1,91 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 5de398feb..58d8fc4c1 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -347,6 +347,8 @@ type ThreadOptions = {
+   webSearchEnabled?: boolean;
+   approvalPolicy?: ApprovalMode;
+   additionalDirectories?: string[];
++  /** Patched: run without persisting session files to disk (`codex exec --ephemeral`). */
++  ephemeral?: boolean;
+ };
+ /**
+  * Codex is the main class for interacting with the Codex agent.
+diff --git a/dist/index.js b/dist/index.js
+index dd80c5978..5d2568a0a 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -2,7 +2,6 @@ import { promises, statSync } from "node:fs";
+ import os from "node:os";
+ import path from "node:path";
+ import { execFile, spawn } from "node:child_process";
+-import readline from "node:readline";
+ import { createRequire } from "node:module";
+ import { stripVTControlCharacters } from "node:util";
+ 
+@@ -79,7 +78,9 @@ var Thread = class {
+ 			webSearchMode: options?.webSearchMode,
+ 			webSearchEnabled: options?.webSearchEnabled,
+ 			approvalPolicy: options?.approvalPolicy,
+-			additionalDirectories: options?.additionalDirectories
++			additionalDirectories: options?.additionalDirectories,
++			// Patched: a throwaway thread writes no rollout.
++			ephemeral: options?.ephemeral
+ 		});
+ 		try {
+ 			for await (const item of generator) {
+@@ -187,6 +188,7 @@ var CodexExec = class {
+ 		if (args.sandboxMode) commandArgs.push("--sandbox", args.sandboxMode);
+ 		if (args.workingDirectory) commandArgs.push("--cd", args.workingDirectory);
+ 		if (args.additionalDirectories?.length) for (const dir of args.additionalDirectories) commandArgs.push("--add-dir", dir);
++		if (args.ephemeral) commandArgs.push("--ephemeral");
+ 		if (args.skipGitRepoCheck) commandArgs.push("--skip-git-repo-check");
+ 		if (args.outputSchemaFile) commandArgs.push("--output-schema", args.outputSchemaFile);
+ 		if (args.cyberAccessProgram !== void 0) commandArgs.push("--cyber-access-program", args.cyberAccessProgram);
+@@ -247,12 +249,27 @@ var CodexExec = class {
+ 				});
+ 			});
+ 		});
+-		const rl = readline.createInterface({
+-			input: child.stdout,
+-			crlfDelay: 1e400
+-		});
++		// Patched: split stdout on "\n" only. readline also breaks lines on
++		// U+2028/U+2029, which codex emits unescaped inside JSON strings, so a tool
++		// result containing one was cut in half and failed to parse.
++		const readJsonLines = async function* (stream) {
++			const decoder = new TextDecoder();
++			let buffered = "";
++			for await (const chunk of stream) {
++				buffered += decoder.decode(chunk, { stream: true });
++				let newline = buffered.indexOf("\n");
++				while (newline !== -1) {
++					const line = buffered.slice(0, newline).replace(/\r$/, "");
++					buffered = buffered.slice(newline + 1);
++					if (line.length > 0) yield line;
++					newline = buffered.indexOf("\n");
++				}
++			}
++			buffered += decoder.decode();
++			if (buffered.length > 0) yield buffered;
++		};
+ 		try {
+-			for await (const line of rl) yield line;
++			for await (const line of readJsonLines(child.stdout)) yield line;
+ 			if (spawnError) throw spawnError;
+ 			const { code, signal } = await exitPromise;
+ 			if (code !== 0 || signal) {
+@@ -261,8 +278,12 @@ var CodexExec = class {
+ 				throw new Error(`Codex Exec exited with ${detail}: ${stderrBuffer.toString("utf8")}`);
+ 			}
+ 		} finally {
+-			rl.close();
+ 			child.removeAllListeners();
++			// Patched: the child stays attached to the caller's AbortSignal. An abort
++			// after this point (a /stop or timeout after the turn already failed)
++			// makes node emit "error" on the child; with no listener that is an
++			// uncaught exception that takes the whole process down.
++			child.on("error", () => {});
+ 			try {
+ 				if (!child.killed) child.kill();
+ 			} catch {}

@@ -5,9 +5,9 @@ import {
   DRAFT_INTERVAL_MS,
   formatFooter,
   MAX_MSG_LENGTH,
-  MIN_CHUNK_FILL_RATIO,
   renderThinking,
   renderToolsHtml,
+  splitText,
 } from "./format";
 import type { StreamResult } from "./format";
 import type { RenderPolicy } from "./render-policy";
@@ -51,6 +51,8 @@ export interface StreamCtx {
   footerDue: boolean;
   /** A footer went out on its own, with no text: one per run is enough. */
   footerSent: boolean;
+  /** Tools or thinking went out after the last footer, so one is owed below. */
+  technicalSinceFooter: boolean;
 }
 
 /** Fresh streaming context for one run. */
@@ -72,6 +74,7 @@ export const initialStreamCtx = ({
   policy,
   result: {},
   route,
+  technicalSinceFooter: false,
   textPersisted: false,
   thinkingText: "",
   toolLines: [],
@@ -121,13 +124,8 @@ export const flushText = (s: StreamCtx, final = false) =>
     }
 
     if (s.accumulated.length > MAX_MSG_LENGTH) {
-      const cutPoint = s.accumulated.lastIndexOf("\n", MAX_MSG_LENGTH);
-      const splitAt =
-        cutPoint > MAX_MSG_LENGTH * MIN_CHUNK_FILL_RATIO
-          ? cutPoint
-          : MAX_MSG_LENGTH;
-      const chunk = s.accumulated.slice(0, splitAt);
-      s.accumulated = s.accumulated.slice(splitAt);
+      const [chunk = ""] = splitText(s.accumulated);
+      s.accumulated = s.accumulated.slice(chunk.length);
       yield* sendRichSafe({ input: { markdown: chunk }, route: s.route });
       s.textPersisted = true;
     }
@@ -139,9 +137,7 @@ export const flushText = (s: StreamCtx, final = false) =>
 
 /** Stream the current tool lines as a draft */
 export const flushTools = (s: StreamCtx) =>
-  s.toolLines.length === 0
-    ? Effect.void
-    : sendDraft(s, { html: renderToolsHtml(s.toolLines) });
+  sendDraft(s, { html: renderToolsHtml(s.toolLines) });
 
 /** Stream the accumulated thinking text as a draft */
 export const flushThinking = (s: StreamCtx, final = false) =>
@@ -180,10 +176,12 @@ export const switchMode = (s: StreamCtx, newMode: MessageMode) =>
         plain: s.toolLines.join("\n"),
         route: s.route,
       });
+      s.technicalSinceFooter = true;
     }
     if (s.policy.technicalPhases && s.mode === "thinking" && s.thinkingText) {
       const { html, plain } = renderThinking(s.thinkingText);
       yield* sendRichSafe({ input: { html }, plain, route: s.route });
+      s.technicalSinceFooter = true;
     }
     s.mode = newMode;
     s.accumulated = "";
@@ -212,6 +210,10 @@ export const finalizeStream = (
   branchName?: string | null
 ) =>
   Effect.gen(function* () {
+    // A run that ends on a tool call still holds its list.
+    if (s.mode === "tools") {
+      yield* switchMode(s, "none");
+    }
     const footer =
       s.policy.footer && s.footerDue
         ? formatFooter(projectName, s.result, s.capabilities, branchName)
@@ -223,9 +225,15 @@ export const finalizeStream = (
         route: s.route,
       });
       s.lastTextMessageId = sent.message_id;
-    } else if (footer && !s.lastTextMessageId && !s.footerSent) {
+    } else if (
+      footer &&
+      (s.technicalSinceFooter || !(s.lastTextMessageId || s.footerSent))
+    ) {
       yield* sendRichSafe({ input: { markdown: footer }, route: s.route });
       s.footerSent = true;
+    }
+    if (footer) {
+      s.technicalSinceFooter = false;
     }
     // A run that waits on background work finalizes each answer: what was
     // sent must not go out again.

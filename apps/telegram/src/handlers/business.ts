@@ -13,6 +13,7 @@ import {
 import { t } from "../i18n";
 import { loadHeardNames, loadPersona } from "../persona";
 import { tg, tgBestEffort } from "../telegram/bridge";
+import { downloadTelegramFile } from "../telegram/download-file";
 import { judgeAddressedFor } from "./address-judge";
 import {
   alreadyAnswered,
@@ -26,6 +27,7 @@ import type { TelegramBusinessMessage } from "./business-reply";
 import type { HandlerDeps } from "./deps";
 import { logRejection, logUnlessTelegram } from "./helpers";
 import { transcribeAudio } from "./messages";
+import { assertWithinUploadCap } from "./uploads";
 
 /** Turns of the Business chat the address judge reads before the owner message. */
 const JUDGE_CONTEXT_MESSAGES = 6;
@@ -173,15 +175,7 @@ const downloadVoice = async (token: string, fileId: string) => {
   const file = await tg("getFile", async (api) => await api.getFile(fileId), {
     retry: "all",
   });
-  if (file.file_path === undefined) {
-    throw new Error("Telegram returned a voice without file_path");
-  }
-  const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Telegram voice download failed with ${response.status}`);
-  }
-  return Buffer.from(await response.arrayBuffer());
+  return await downloadTelegramFile(token, file.file_path);
 };
 
 const notifyOwnerOnce = async (
@@ -229,7 +223,6 @@ const canReplyThrough = async (
 };
 
 const prepareVoice = async (input: {
-  ctx: BotContext;
   deps: HandlerDeps;
   existing?: BusinessMemoryMessage;
   message: TelegramBusinessMessage;
@@ -241,6 +234,7 @@ const prepareVoice = async (input: {
   let transcriptStatus = input.existing?.transcriptStatus ?? "none";
   if (voiceFileId !== undefined && voiceData === undefined) {
     try {
+      assertWithinUploadCap(input.message.voice?.file_size);
       voiceData = await downloadVoice(input.deps.token, voiceFileId);
       transcriptStatus = "pending";
     } catch {
@@ -302,7 +296,6 @@ const judgeContext = async (input: {
 };
 
 const maybeAnswerBusinessRequest = async (
-  ctx: BotContext,
   deps: HandlerDeps,
   message: TelegramBusinessMessage,
   request: string
@@ -365,7 +358,6 @@ const maybeAnswerBusinessRequest = async (
 };
 
 const archiveBusinessMessage = async (
-  ctx: BotContext,
   deps: HandlerDeps,
   message: TelegramBusinessMessage
 ) => {
@@ -392,7 +384,7 @@ const archiveBusinessMessage = async (
     messageId: message.message_id,
   });
   const { transcript, transcriptStatus, voiceData, voiceFileId } =
-    await prepareVoice({ ctx, deps, existing, message, role });
+    await prepareVoice({ deps, existing, message, role });
   const { callName } = await loadPersona();
 
   // Archived before any reply: the answer's context and the answered check
@@ -427,17 +419,15 @@ const archiveBusinessMessage = async (
     )
     .join("\n");
   if (request.length > 0) {
-    await maybeAnswerBusinessRequest(ctx, deps, message, request);
+    await maybeAnswerBusinessRequest(deps, message, request);
   }
 };
 
 const handleDeletedBusinessMessages = async (
-  ctx: BotContext,
+  deleted: NonNullable<BotContext["deletedBusinessMessages"]>,
   deps: HandlerDeps
 ) => {
-  const deleted = ctx.deletedBusinessMessages;
   if (
-    deleted === undefined ||
     !(await isOwnerConnection(deps.ownerId, deleted.business_connection_id))
   ) {
     return;
@@ -453,9 +443,6 @@ const handleDeletedBusinessMessages = async (
 export const registerBusinessHandlers = (deps: HandlerDeps) => {
   deps.bot.on("business_connection", (ctx) => {
     const connection = ctx.businessConnection;
-    if (connection === undefined) {
-      return;
-    }
     // Telegram just told us what this connection is, so both caches start over:
     // a reconnect or a rights change must be able to clear an old complaint.
     ownerConnections.set(connection.id, connection.user.id === deps.ownerId);
@@ -463,26 +450,18 @@ export const registerBusinessHandlers = (deps: HandlerDeps) => {
     reportedConnections.delete(connection.id);
   });
   deps.bot.on("business_message", (ctx) => {
-    const message = ctx.businessMessage;
-    if (message === undefined) {
-      return;
-    }
     deps.pendingWork
-      .track(archiveBusinessMessage(ctx, deps, message))
+      .track(archiveBusinessMessage(deps, ctx.businessMessage))
       .catch(logRejection("Business message handling failed"));
   });
   deps.bot.on("edited_business_message", (ctx) => {
-    const message = ctx.editedBusinessMessage;
-    if (message === undefined) {
-      return;
-    }
     deps.pendingWork
-      .track(archiveBusinessMessage(ctx, deps, message))
+      .track(archiveBusinessMessage(deps, ctx.editedBusinessMessage))
       .catch(logRejection("Edited Business message handling failed"));
   });
   deps.bot.on("deleted_business_messages", (ctx) => {
     deps.pendingWork
-      .track(handleDeletedBusinessMessages(ctx, deps))
+      .track(handleDeletedBusinessMessages(ctx.deletedBusinessMessages, deps))
       .catch(logRejection("Deleted Business message handling failed"));
   });
 };

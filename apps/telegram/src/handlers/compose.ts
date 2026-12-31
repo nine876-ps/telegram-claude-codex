@@ -2,8 +2,10 @@ import { InlineKeyboard } from "grammy";
 import type { Context } from "grammy";
 
 import { accessOf } from "../access/context";
+import type { ComposeMessage } from "../db";
 import { promptCopy, t } from "../i18n";
 import { logError } from "../log";
+import { downloadTelegramFile } from "../telegram/download-file";
 import type { HandlerDeps, PromptRouting, RunPipeline } from "./deps";
 import {
   COMPOSE_CANCEL_RE,
@@ -32,9 +34,8 @@ import {
   clearComposeMessages,
   getState,
   MAX_COMPOSE_MESSAGES,
-  startCompose,
 } from "./user-state";
-import type { ComposeMessage, UserState } from "./user-state";
+import type { UserState } from "./user-state";
 
 /** Download a voice note and transcribe it, echoing the text when allowed. */
 const transcribeVoiceForCompose = async (
@@ -42,11 +43,9 @@ const transcribeVoiceForCompose = async (
   ctx: Context,
   messageId: number
 ) => {
+  assertWithinUploadCap(ctx.message?.voice?.file_size);
   const file = await ctx.getFile();
-  assertWithinUploadCap(file.file_size);
-  const url = `https://api.telegram.org/file/bot${deps.token}/${file.file_path}`;
-  const res = await fetch(url);
-  const buffer = Buffer.from(await res.arrayBuffer());
+  const buffer = await downloadTelegramFile(deps.token, file.file_path);
   return await transcribeVoiceNote({ buffer, ctx, echo: true, messageId });
 };
 
@@ -71,6 +70,7 @@ const buildComposeMessage = async (
     const filename = message.document.file_name ?? `file_${Date.now()}`;
     const saved = await saveUploadedFile(deps, {
       ctx,
+      fileSize: message.document.file_size,
       filename,
       kind: "document",
     });
@@ -89,6 +89,7 @@ const buildComposeMessage = async (
     const saved = await saveUploadedFile(deps, {
       ctx,
       fileId: largest.file_id,
+      fileSize: largest.file_size,
       filename,
       kind: "photo",
     });
@@ -269,7 +270,8 @@ export const registerComposeHandlers = (
       await ctx.reply(t().compose.already(state.composeMessages.length));
       return;
     }
-    startCompose(state);
+    // An empty draft has no rows yet, so it stays in memory.
+    state.composeMessages = [];
     const keyboard = new InlineKeyboard()
       .text(t().compose.send, `compose_send:${userId}`)
       .text(t().cancel, `compose_cancel:${userId}`);

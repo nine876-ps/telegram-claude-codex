@@ -4,6 +4,7 @@ import type { Message } from "grammy/types";
 import { syncAccessSnapshot } from "../access/audit";
 import { accessOf } from "../access/context";
 import type { BotContext } from "../access/context";
+import { trustedIds } from "../access/group-gate";
 import { isOwner, tierLabel } from "../access/tier";
 import { isStoredTier } from "../db";
 import type { StoredTier, UserEntry } from "../db";
@@ -18,8 +19,8 @@ import {
 import { t } from "../i18n";
 import { tgBestEffort } from "../telegram/bridge";
 import { syncPrivateCommands } from "../telegram/commands";
+import { escapeHtml } from "../telegram/format";
 import type { HandlerDeps } from "./deps";
-import { escapeHtml } from "./helpers";
 import { recordUserMutation } from "./user-event";
 
 /**
@@ -27,6 +28,9 @@ import { recordUserMutation } from "./user-event";
  * commands are hidden from other tiers and refused if guessed, and the owner
  * tier itself lives in the env, so nothing in this file can create one.
  */
+
+/** Telegram's limit for a bot's name, counted in code points. */
+const BOT_NAME_LIMIT = 64;
 
 /**
  * Rename the bot in Telegram to its call name, so the two never differ. The
@@ -97,10 +101,7 @@ const sendUserList = async (ctx: BotContext) => {
 
 /** Trusted-group and workspace lines of /access, as the db has them. */
 const describeSurfaces = async () => {
-  const trusted = ((await getSetting("trusted_group_ids")) ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0);
+  const trusted = trustedIds(await getSetting("trusted_group_ids"));
   const chatId = await getSetting("workspace_chat_id");
   const threadId = await getSetting("workspace_thread_id");
   const copy = t().users.overview;
@@ -345,6 +346,11 @@ export const registerUserHandlers = ({ bot, ownerId }: HandlerDeps) => {
           ? t().users.callName.unset
           : t().users.callName.current(escapeHtml(current))
       );
+      return;
+    }
+    // oxlint-disable-next-line typescript/no-misused-spread -- code points are what Telegram counts
+    if ([...name].length > BOT_NAME_LIMIT) {
+      await ctx.reply(t().users.callName.tooLong(BOT_NAME_LIMIT));
       return;
     }
     await setSetting({ key: "call_name", value: name });

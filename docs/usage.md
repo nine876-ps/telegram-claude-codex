@@ -2,11 +2,29 @@
 
 ## Everyday use
 
-Send text or a voice message. The bot transcribes voice and quotes the transcript above the reply. Without `GROQ_API_KEY` voice is off and a voice note gets a short notice. To hide the transcript, turn off Voice transcripts in `/settings`.
+Send text or a voice message. The bot transcribes voice and quotes the transcript above the reply. Pick what transcribes it in `/settings` → Bot settings → [Voice transcription](#voice-transcription). With no engine ready, voice is off and a voice note gets a short notice, unless the model [hears the note itself](#models-that-hear-voice-notes). To hide the transcript, turn off Voice transcripts in `/settings`.
 
 ### Duplicate messages
 
 A bad connection can make Telegram send one message twice. In a private chat, the bot skips a copy of 40 characters or more that opens a new topic with the same words as a topic opened less than a minute ago. Groups and the workspace forum are not checked.
+
+### Voice transcription
+
+The screen lists every engine and says what is missing for one that is not ready. Pressing that one changes nothing. Setup is in the README: [Voice transcription](../README.md#voice-transcription).
+
+- The choice applies from the next voice note, in every chat and in `transcribe-audio.ts`.
+- If the engine is not ready, fails or hears no speech, the bot logs the reason and uses Groq. Without `GROQ_API_KEY`, the voice note gets an error.
+- Telegram Premium takes up to 1 MB of audio. After many voice notes in a few minutes, Telegram makes the account wait. `transcribe-audio.ts` cannot use this engine, so it uses Groq.
+- ChatGPT (Codex) gives up after about 25 seconds with no connection. If a turn stays silent, it gives up after 25 seconds plus half the recording's length, 3 minutes at most.
+
+### Models that hear voice notes
+
+A run on GPT-6.3 Astra through Codex gets the recording next to the transcript, so it hears tone, laughter and pauses. It needs audio input on your account, and there is no switch.
+
+- **Privacy:** the recording goes to OpenAI whatever engine is picked, except Hex. With Hex picked, the model only ever gets the transcript. Own server does not hold the recording back, since its address can be a cloud.
+- **No transcript:** the note still reaches the run in a private chat or the workspace, unless Hex is picked. The conversation must already be on that model, or it must be your default. Auto needs the words to pick a model.
+- **Transcript only:** recordings over 10 minutes, voice notes sent into a running task, forwards, drafts and Business chats.
+- **History:** Codex keeps about 23 minutes of recordings per conversation and drops the oldest first. Recordings sent before you picked Hex stay in their conversation, so start a new one with `/new`.
 
 ### Voice replies
 
@@ -57,7 +75,7 @@ Every run is told the bot's name (and, in Russian, its gender) and its owner. Ev
 | `/help` | what the assistant can do |
 | `/tasks`, `/task add` | owner and executor: recurring tasks |
 | `/users`, `/grant`, `/revoke` | owner only: who may use the bot |
-| `/callname` | owner only: the name it answers to in groups |
+| `/callname` | owner only: the name it answers to in groups, at most 64 characters |
 | `/groupaccess` | owner only, in a group: show or change its level (`owner`, `executor` or `guest`), see [Group levels](access.md#group-levels) |
 | `/login` | owner only, private chat only: sign in to and out of the owner's Telegram account and Codex, see [Telegram account](telegram-account.md) and [Providers](providers.md) |
 | `/provider` | owner only: answer through Codex, Claude or pi in this conversation |
@@ -180,7 +198,7 @@ When a run starts sub-agents or a dynamic workflow, one status message shows eac
 | Screen | Who sees it | What it holds |
 | --- | --- | --- |
 | My settings | the owner and executors | New chats: what their own new conversations start on |
-| Bot settings | the owner | switches, language, detail, daily limits, Telegram account, work chat, time zone, tasks at once, and the «Voice replies», «Groups and guests» and «Helpers» screens |
+| Bot settings | the owner | switches, language, detail, daily limits, Telegram account, work chat, time zone, tasks at once, and the «Voice transcription», «Voice replies», «Groups and guests» and «Helpers» screens |
 | Providers | the owner | Claude Code's, Codex's and pi's settings, see [Provider settings](#provider-settings) |
 
 Members and guests cannot open `/settings`. Each Bot settings value is one row of the `settings` table.
@@ -192,6 +210,7 @@ Members and guests cannot open `/settings`. Each Bot settings value is one row o
 | Mark as read | `mark_read` | `on` (chats the bot read in the owner's account become read), `off` (the bot marks nothing unless asked) | on |
 | Messages mid-task | `steer` | `on` (a message joins the running task), `off` (it is queued) | on |
 | Voice transcripts | `voice_transcript` | `on`, `off` | on |
+| Voice transcription | `transcriber` | `groq`, `custom` (Own server), `cloudflare`, `telegram`, `codex` (ChatGPT), `hex` | `groq` |
 | Language | `bot_language` | `ru`, `en` | `en` |
 | Detail | `verbosity` | `quiet` (only the answer), `full` (steps, drafts, time and cost) | `quiet` |
 | Minimum model | `min_model` | `luna`, `terra`, `sol`: the weakest tier the router picks | `terra` |
@@ -351,16 +370,16 @@ A fire fails at once with a notice, and is not retried, when:
 
 ### Gate scripts
 
-A `script` task with a mode is a gate. Executor runs it with no model on every fire, and the model runs only when the script returns a prompt.
+A `script` task with a mode is a gate. Executor runs it with no model on every fire, and the model runs only when the script returns a `prompt` or plain text.
 
 The script sees what it kept last time as `taskState` (`null` at first; do not declare it yourself). It returns `{ state, prompt }`:
 
-- `state` is kept for the next fire, at most 64 KiB of JSON.
+- `state` is kept for the next fire: JSON, at most 64 KiB together with the script.
 - `prompt` is what the model is told.
 
 | Script output | Result |
 | --- | --- |
-| `{ state }` with no `prompt` (or a null one), `null`, `{}`, empty output, or exactly `__TASK_SKIP__` | successful fire, no model run, nothing sent |
+| data with no `prompt` (or a null, false or empty one), such as `{ state }` or `{ "unread": 0 }`; `null`, empty output, or exactly `__TASK_SKIP__` | successful fire, no model run, nothing sent |
 | plain text | the prompt, as it is |
 
 A failed model run keeps the old state, so the retry sees the same change. The gate's output becomes an instruction with its writer's powers. So only the script's author or the owner can switch it between fresh and a mode.
@@ -388,6 +407,8 @@ Tell me what came to my email overnight.
 | `project` | the project |
 | `session: own` or `session: route` | the mode. Route does not work with `silent: true`, and works only in your private chat with the bot or the work chat. |
 
+A yes/no line takes `true`, `false`, `1`, `0`, `yes` or `no`. Any other word is refused.
+
 ### Manage tasks
 
 `/tasks` lists them, each with these buttons:
@@ -412,7 +433,7 @@ To set a task's own provider, model and depth, use the Model button in `/tasks`,
 
 ### Executor setup
 
-Script tasks need `EXECUTOR_MCP_URL` and `EXECUTOR_API_KEY`. `EXECUTOR_VERSION` picks v1 or v2. Unset, it follows the url: `mcp.executor.sh` is v2, anything else v1.
+Script tasks need `EXECUTOR_MCP_URL` and `EXECUTOR_API_KEY`. The script goes to the MCP url itself, through the `execute` tool.
 
 ## Personal rules and skills
 

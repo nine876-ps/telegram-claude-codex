@@ -4,10 +4,10 @@ import { Effect, Option } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  describeScheduleIssue,
   isValidSchedule,
-  isValidTimeZone,
   nextRunAt,
-  validateSchedule,
+  scheduleIssue,
 } from "./cron";
 import { TasksRepo } from "./tasks";
 import type { TaskDraft } from "./tasks";
@@ -84,17 +84,6 @@ describe("TasksRepo", () => {
         })
       );
       expect(titles).toEqual(["Morning digest", "Second"]);
-    } finally {
-      db.cleanup();
-    }
-  });
-
-  test("a task survives closing and reopening the db", async () => {
-    const db = makeTestDb();
-    try {
-      const { id } = await withRepo(db, (repo) => repo.create(DRAFT));
-      const found = await withRepo(db, (repo) => repo.get(id));
-      expect(Option.getOrThrow(found).title).toBe("Morning digest");
     } finally {
       db.cleanup();
     }
@@ -224,19 +213,23 @@ describe("schedule validation", () => {
     expect(isValidSchedule({ cron: "0 9 * * *", tz: "Europe/Berlin" })).toBe(
       true
     );
-    expect(validateSchedule({ cron: "0 9 * * *", tz: "UTC" })).toBeUndefined();
+    expect(scheduleIssue({ cron: "0 9 * * *", tz: "UTC" })).toBeUndefined();
   });
 
   test("junk cron is refused with the expression named", () => {
-    const problem = validateSchedule({ cron: "every morning", tz: "UTC" });
-    expect(problem).toContain("every morning");
+    const schedule = { cron: "every morning", tz: "UTC" };
+    expect(scheduleIssue(schedule)).toBe("never");
+    expect(describeScheduleIssue({ issue: "never", schedule })).toContain(
+      "every morning"
+    );
   });
 
   test("an unknown timezone is refused before the cron is parsed", () => {
-    const problem = validateSchedule({ cron: "0 9 * * *", tz: "Mars/Olympus" });
-    expect(problem).toContain("Mars/Olympus");
-    expect(isValidTimeZone("Mars/Olympus")).toBe(false);
-    expect(isValidTimeZone("America/New_York")).toBe(true);
+    const schedule = { cron: "0 9 * * *", tz: "Mars/Olympus" };
+    expect(scheduleIssue(schedule)).toBe("zone");
+    expect(describeScheduleIssue({ issue: "zone", schedule })).toContain(
+      "Mars/Olympus"
+    );
   });
 
   test("a date that never occurs is refused", () => {

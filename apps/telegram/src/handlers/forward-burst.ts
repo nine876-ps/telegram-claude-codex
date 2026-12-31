@@ -1,8 +1,9 @@
+import { TranscriptionOff } from "@workspace/agent/transcribe";
+
 import type { BotContext } from "../access/context";
 import { promptCopy } from "../i18n";
 import { logError } from "../log";
 import { requireRoute, routeKey } from "../telegram/route";
-import { TranscriptionOff } from "../transcribe";
 import type { HandlerDeps } from "./deps";
 import { forwardSenderName, getUserId, logRejection } from "./helpers";
 import {
@@ -135,6 +136,7 @@ const attachmentOf = async (
   if (message.document !== undefined) {
     const saved = await saveUploadedFile(readers, {
       ctx,
+      fileSize: message.document.file_size,
       filename: message.document.file_name ?? `file_${message.message_id}`,
       kind: "document",
     });
@@ -147,6 +149,7 @@ const attachmentOf = async (
   const saved = await saveUploadedFile(readers, {
     ctx,
     fileId: photo.file_id,
+    fileSize: photo.file_size,
     filename: `photo_${message.message_id}.jpg`,
     kind: "photo",
   });
@@ -193,17 +196,12 @@ const forwardedContent = async (readers: Readers, ctx: BotContext) => {
   if (message === undefined || origin === undefined) {
     return { body: "", header: "" };
   }
+  const header = headerOf(origin);
   try {
-    return {
-      body: await bodyOf(readers, ctx, message),
-      header: headerOf(origin),
-    };
+    return { body: await bodyOf(readers, ctx, message), header };
   } catch (error) {
     logError("Forwarded message read failed", error);
-    return {
-      body: unreadBodyOf(error),
-      header: headerOf(origin),
-    };
+    return { body: unreadBodyOf(error), header };
   }
 };
 

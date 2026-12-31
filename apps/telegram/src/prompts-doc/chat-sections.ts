@@ -1,4 +1,4 @@
-import { continuationPrompt } from "@workspace/agent/prompts";
+import { continuationPrompt, voiceAudioText } from "@workspace/agent/prompts";
 
 import { currentMessageLine, groupMemoryText } from "../access/group-log";
 import type { GroupRunChat } from "../access/group-log";
@@ -22,11 +22,12 @@ import {
 } from "../handlers/turn-blocks";
 import { describeSavedUpload } from "../handlers/uploads";
 import { currentLanguage } from "../i18n";
+import { runTierOf } from "../people";
 import type { Fixtures } from "./fixtures";
 import { plain, runSection, USER_MESSAGE } from "./section";
 import type { Labelled } from "./section";
 import type { Piece } from "./segment";
-import type { BlockAlt, DocSection } from "./types";
+import type { DocSection } from "./types";
 import { FIXTURE_TIME, NUMBER_SAMPLES, token } from "./vars";
 
 const OWNER = runAccessFor({ surface: "private", tier: "owner" }).agent;
@@ -87,21 +88,14 @@ const chat = (
   scenario: {
     access: runAccessFor(input).agent,
     prompt: plain(USER_MESSAGE),
-    tier:
-      input.tier === "owner" || input.tier === "executor"
-        ? input.tier
-        : "other",
+    tier: runTierOf(input.tier),
     waitForBackground: true,
     ...extra,
   },
 });
 
-export const chatSection = (
-  fixtures: Fixtures,
-  alts: ReadonlyMap<string, readonly BlockAlt[]>
-): DocSection =>
+export const chatSection = (fixtures: Fixtures): DocSection =>
   runSection({
-    alts,
     fixtures,
     id: "chat",
     intro:
@@ -249,12 +243,8 @@ const single = (build: () => Piece) => () => {
   return { pieces: [piece], text: piece.text };
 };
 
-export const turnSection = (
-  fixtures: Fixtures,
-  alts: ReadonlyMap<string, readonly BlockAlt[]>
-): DocSection =>
+export const turnSection = (fixtures: Fixtures): DocSection =>
   runSection({
-    alts,
     fixtures,
     id: "turn",
     intro:
@@ -299,6 +289,12 @@ export const turnSection = (
         };
       }),
       turn("upload", "PDF attachment", () => plain(USER_MESSAGE, upload())()),
+      turn("voice", "Voice note, model with audio (Codex)", () =>
+        plain(USER_MESSAGE, {
+          kind: "voiceAudio",
+          text: voiceAudioText(currentLanguage(), true),
+        })()
+      ),
       turn("forwards", "Forwarded messages", forwards),
       turn("carried", "New message after a parked run", () => {
         const carried: Piece = {

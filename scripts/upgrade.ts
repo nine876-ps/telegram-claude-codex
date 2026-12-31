@@ -1,21 +1,18 @@
-import { $ } from "bun";
+import path from "node:path";
+
+import { $, Glob } from "bun";
+
+import rootPackage from "../package.json" with { type: "json" };
 
 const SEPARATOR_WIDTH = 50;
 
-const WORKSPACES = [
-  "apps/web",
-  "packages/api",
-  "packages/env",
-  "packages/ui",
-  "scripts",
-  "tools/oxlint/anti-slop",
-] as const;
+const WORKSPACES = rootPackage.workspaces.packages.flatMap((pattern) =>
+  [...new Glob(`${pattern}/package.json`).scanSync()].map((file) =>
+    path.dirname(file)
+  )
+);
 
 /**
- * TypeScript 7 is the native port. It ships no JS compiler API, so Next.js shells
- * out to the project-local `tsc` instead (`experimental.useTypeScriptCli`, on by
- * default since Next 16.3). Keep Next at >=16.3 for as long as this stays on 7.x.
- *
  * Bumping this major is a breaking change, not a version bump: re-read the release
  * notes for removed compiler options before changing it.
  */
@@ -28,17 +25,6 @@ const TYPESCRIPT_MAJOR = "7";
 const typescriptVersionOutput =
   await $`bun info typescript@${TYPESCRIPT_MAJOR} version`.text();
 const typescriptVersion = typescriptVersionOutput.trim();
-
-/** Expand a shell command into one step per workspace. */
-const perWorkspace = (
-  label: string,
-  command: (workspace: string) => ReturnType<typeof $>
-) =>
-  WORKSPACES.map((workspace) => ({
-    command: () => command(workspace).cwd(workspace),
-    critical: true,
-    name: `${label}: ${workspace}`,
-  }));
 
 const steps = [
   {
@@ -57,18 +43,11 @@ const steps = [
     critical: true,
     name: "Bump root dependencies",
   },
-  ...perWorkspace("Bump dependencies", () => $`bun update --latest`),
-  {
-    command: () => $`bunx @next/codemod@latest upgrade`.cwd("apps/web"),
+  ...WORKSPACES.map((workspace) => ({
+    command: () => $`bun update --latest`.cwd(workspace),
     critical: true,
-    name: "Next.js Upgrade",
-  },
-  {
-    command: () =>
-      $`bunx shadcn@latest add --all --overwrite`.cwd("packages/ui"),
-    critical: true,
-    name: "shadcn/ui Components",
-  },
+    name: `Bump dependencies: ${workspace}`,
+  })),
   {
     command: () => $`bun install`,
     critical: true,
@@ -83,11 +62,6 @@ const steps = [
     command: () => $`bun run typecheck`,
     critical: false,
     name: "Type Check",
-  },
-  {
-    command: () => $`bun run build`,
-    critical: false,
-    name: "Build",
   },
 ] as const;
 

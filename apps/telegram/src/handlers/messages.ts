@@ -1,4 +1,5 @@
-import type { RunImage } from "@workspace/agent/types";
+import { TranscriptionOff } from "@workspace/agent/transcribe";
+import type { RunAudio, RunImage } from "@workspace/agent/types";
 import { Effect } from "effect";
 import type { Context } from "grammy";
 import type { Message } from "grammy/types";
@@ -13,18 +14,20 @@ import {
 import { runAccessFor } from "../access/run-access";
 import { canManageTasks } from "../access/tier";
 import { readToggle } from "../bot-settings";
-import type { ReminderEntry } from "../db";
+import type { GroupMessageFile, ReminderEntry } from "../db";
 import {
   getReminder,
   getReminderByMessage,
   getReminderByThread,
 } from "../db/bridge";
-import { t } from "../i18n";
+import { promptCopy, t } from "../i18n";
 import { logError } from "../log";
 import { runtime } from "../runtime";
-import { tg } from "../telegram/bridge";
+import { tg, tgBestEffort } from "../telegram/bridge";
+import { downloadTelegramFile } from "../telegram/download-file";
+import { escapeHtml } from "../telegram/format";
 import { threadIdOf } from "../telegram/route";
-import { TranscribeService, TranscriptionOff } from "../transcribe";
+import { TranscribeService } from "../transcribe";
 import type { HandlerDeps, PromptRouting, RunPipeline } from "./deps";
 import { createForwardBursts } from "./forward-burst";
 import { recordInGroup, shouldAnswerInGroup } from "./group";
@@ -35,10 +38,9 @@ import {
   groupFilesMarker,
   groupFilesPrompt,
 } from "./group-uploads";
-import type { FilesPrompt, GroupFile, GroupUpload } from "./group-uploads";
+import type { FilesPrompt, GroupUpload } from "./group-uploads";
 import {
   buildPromptWithReplyContext,
-  escapeHtml,
   logRejection,
   requireChat,
 } from "./helpers";
@@ -72,6 +74,7 @@ import {
   withoutSavedUploads,
 } from "./uploads";
 import { getState, isComposing } from "./user-state";
+import { mayShare, recordingOf, willHear } from "./voice-audio";
 import { voiceOffReply } from "./voice-off";
 
 const MAX_TRANSCRIPT_DISPLAY = 3800;
@@ -135,7 +138,7 @@ const reminderContextFor = async (ctx: BotContext, userText: string) => {
       threadId: state.threadId,
     });
   }
-  const page = await describeReminderPage(state.lastReminderPage?.ids);
+  const page = await describeReminderPage(state.lastReminderIds);
   // The verdict gates the skill line, so Jev is asked whenever the word misses.
   const reminderIntent =
     REMINDER_RE.test(userText) || (await judgeReminderIntentFor(ctx, userText));
@@ -154,10 +157,10 @@ export const transcribeAudio = async (buffer: Buffer, filename: string) =>
     )
   );
 
-/** Whether voice is transcribed at all: false without a `GROQ_API_KEY`. */
+/** Whether voice is transcribed at all: some engine that would run is ready. */
 const transcriptionOn = async () =>
   await runtime.runPromise(
-    Effect.map(TranscribeService, (service) => service.enabled)
+    Effect.flatMap(TranscribeService, (service) => service.enabled)
   );
 
 /**
@@ -195,12 +198,22 @@ export const transcribeVoiceNote = async ({
   const status = await ctx.reply(t().voice.transcribing, {
     reply_parameters: { message_id: messageId },
   });
-  const text = await transcribeAudio(buffer, "voice.ogg");
+  const chatId = requireChat(ctx);
+  let text: string;
+  try {
+    text = await transcribeAudio(buffer, "voice.ogg");
+  } catch (error) {
+    await tgBestEffort(
+      "deleteMessage",
+      async (api) => await api.deleteMessage(chatId, status.message_id),
+      { retry: false }
+    );
+    throw error;
+  }
   const shown =
     text.length > MAX_TRANSCRIPT_DISPLAY
       ? `${text.slice(0, MAX_TRANSCRIPT_DISPLAY)}...`
       : text;
-  const chatId = requireChat(ctx);
   await tg(
     "editMessageText",
     async (api) =>
@@ -245,7 +258,7 @@ const routingFor = (
 };
 
 /** What a run reads in place of the words a group file came without. */
-const fallbackFor = (files: readonly GroupFile[]) => {
+const fallbackFor = (files: readonly GroupMessageFile[]) => {
   if (files.length === 0 || files.some((file) => file.kind !== "photo")) {
     return files.length === 1
       ? "See the attached file."
@@ -257,7 +270,7 @@ const fallbackFor = (files: readonly GroupFile[]) => {
 };
 
 /** What the sender reads when the files of their own message did not download. */
-const failedTextFor = (files: readonly GroupFile[]) => {
+const failedTextFor = (files: readonly GroupMessageFile[]) => {
   if (files.some((file) => file.kind !== "photo")) {
     return t().uploads.fileFailed;
   }
@@ -265,7 +278,7 @@ const failedTextFor = (files: readonly GroupFile[]) => {
 };
 
 /** File kinds that, sent bare, read as a reaction rather than a request. */
-const REACTION_KINDS: ReadonlySet<GroupFile["kind"]> = new Set([
+const REACTION_KINDS: ReadonlySet<GroupMessageFile["kind"]> = new Set([
   "animation",
   "video",
   "video_note",
@@ -328,11 +341,9 @@ export const registerMessageHandlers = (
 
   /** The voice note of the message in `ctx`, refused over the upload cap. */
   const downloadVoice = async (ctx: BotContext) => {
+    assertWithinUploadCap(ctx.msg?.voice?.file_size);
     const file = await ctx.getFile();
-    assertWithinUploadCap(file.file_size);
-    const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-    const res = await fetch(url);
-    return Buffer.from(await res.arrayBuffer());
+    return await downloadTelegramFile(token, file.file_path);
   };
   /**
    * A group message's replied file, as the run reads it. The answer is
@@ -435,7 +446,7 @@ export const registerMessageHandlers = (
     messageId: number,
     kind = "text",
     ownWords = text,
-    upload?: GroupUpload
+    { audio, upload }: { audio?: RunAudio; upload?: GroupUpload } = {}
   ) => {
     // Claimed before the first await, so a later message never names the
     // topic ahead of this one. A forwarded file with no words names nothing.
@@ -507,6 +518,11 @@ export const registerMessageHandlers = (
     if (images.length > 0) {
       routing.images = images;
     }
+    if (audio !== undefined) {
+      routing.audio = audio;
+      // With no words to route on, the next message picks the model.
+      routing.provisional = !audio.transcribed;
+    }
     const reminderContext = await reminderContextFor(ctx, ownWords);
     const groupChat =
       accessOf(ctx).surface === "group" &&
@@ -542,7 +558,7 @@ export const registerMessageHandlers = (
     transcribe: async (ctx) => {
       // Neither downloaded nor echoed: the burst says so in the note's place.
       if (!(await transcriptionOn())) {
-        throw new TranscriptionOff();
+        throw new TranscriptionOff({ reason: "no engine is ready" });
       }
       return await transcribeVoiceNote({
         buffer: await downloadVoice(ctx),
@@ -641,7 +657,7 @@ export const registerMessageHandlers = (
       message.message_id,
       kind,
       upload.caption,
-      upload
+      { upload }
     );
   };
 
@@ -690,10 +706,54 @@ export const registerMessageHandlers = (
       .catch(logRejection("handleEditedGroupMessage"));
   });
 
+  /**
+   * A voice note's recording and its words; the recording alone when they
+   * cannot be had but the run hears it, and undefined once the sender was
+   * told that neither will do.
+   */
+  const readVoice = async (
+    ctx: BotContext,
+    { shared, transcribing }: { shared: boolean; transcribing: boolean }
+  ) => {
+    const isGroup = accessOf(ctx).surface === "group";
+    let buffer: Buffer | undefined;
+    let heard: { buffer: Buffer; transcript?: string } | undefined;
+    try {
+      buffer = await downloadVoice(ctx);
+      heard = transcribing
+        ? {
+            buffer,
+            transcript: await transcribeVoiceNote({
+              buffer,
+              ctx,
+              echo: !isGroup,
+              messageId: ctx.msg?.message_id ?? 0,
+            }),
+          }
+        : { buffer };
+    } catch (error) {
+      logError("Voice transcription error", error);
+      if (buffer !== undefined && shared && (await willHear(ctx))) {
+        heard = { buffer };
+        await ctx.reply(t().voice.listening);
+      } else if (!isGroup) {
+        await ctx.reply(
+          error instanceof UploadTooLargeError
+            ? uploadTooLargeText()
+            : t().voice.failed
+        );
+      }
+    }
+    return heard;
+  };
+
   bot.on("message:voice", async (ctx) => {
-    // No Groq key: nothing is fetched or charged, and the sender reads why.
-    // A group keeps the note's file, for an answer that reaches back for it.
-    if (!(await transcriptionOn())) {
+    const shared = await mayShare(ctx.message.voice);
+    const transcribing = await transcriptionOn();
+    // No engine ready, and no model that hears the note itself: nothing is
+    // fetched or charged, and the sender reads why. A group keeps the note's
+    // file, for an answer that reaches back for it.
+    if (!(transcribing || (shared && (await willHear(ctx))))) {
       const notice = voiceOffReply(accessOf(ctx));
       if (notice !== null) {
         await ctx.reply(notice);
@@ -710,7 +770,7 @@ export const registerMessageHandlers = (
       return;
     }
     // Charged before the file is fetched: transcription costs money of its own,
-    // so a spent budget must stop the voice note here and not after Groq.
+    // so a spent budget must stop the voice note here, not after it.
     if (!(await chargePrivateRun(ctx, ownerId))) {
       return;
     }
@@ -728,33 +788,29 @@ export const registerMessageHandlers = (
       await setRouteProject(state, projectsDir, provider);
     }
 
-    let prompt: string;
-    try {
-      const buffer = await downloadVoice(ctx);
-
-      prompt = await transcribeVoiceNote({
-        buffer,
-        ctx,
-        echo: !isGroup,
-        messageId: ctx.message.message_id,
-      });
-    } catch (error) {
-      logError("Voice transcription error", error);
-      if (!isGroup) {
-        await ctx.reply(
-          error instanceof UploadTooLargeError
-            ? uploadTooLargeText()
-            : t().voice.failed
-        );
-      }
+    const heard = await readVoice(ctx, { shared, transcribing });
+    if (heard === undefined) {
       return;
     }
-
-    if (await skipRepeat(ctx, prompt)) {
+    const { buffer, transcript } = heard;
+    if (transcript !== undefined && (await skipRepeat(ctx, transcript))) {
       return;
     }
     pendingWork
-      .track(handleText(ctx, prompt, ctx.message.message_id, "voice"))
+      .track(
+        handleText(
+          ctx,
+          transcript ?? promptCopy().untranscribed,
+          ctx.message.message_id,
+          "voice",
+          transcript ?? "",
+          {
+            audio: shared
+              ? recordingOf({ buffer, transcribed: transcript !== undefined })
+              : undefined,
+          }
+        )
+      )
       .catch(logRejection("handlePrompt"));
   });
 };

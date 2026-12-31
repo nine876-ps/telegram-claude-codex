@@ -58,14 +58,13 @@ export const OPENER_KINDS = {
     "export const silentTaskText"
   ),
   taskWait: kind("taskWait", "Task wait", RUN, "export const taskWaitText"),
+  voiceAudio: kind(
+    "voiceAudio",
+    "Voice recording",
+    RUN,
+    "export const voiceAudioText"
+  ),
 } as const satisfies Record<keyof (typeof OPENERS)["en"], Kind>;
-
-const MEMORY_KIND = kind(
-  "memory",
-  "Inlined rules",
-  `${AGENT}/rules-prompt.ts`,
-  "export const buildMemoryPrompt"
-);
 
 export const KINDS = {
   ...OPENER_KINDS,
@@ -129,7 +128,12 @@ export const KINDS = {
     `${APP}/access/group-log.ts`,
     "export const groupMemoryText"
   ),
-  memory: MEMORY_KIND,
+  memory: kind(
+    "memory",
+    "Inlined rules",
+    `${AGENT}/rules-prompt.ts`,
+    "export const buildMemoryPrompt"
+  ),
   planApproved: kind(
     "planApproved",
     "Plan approved",

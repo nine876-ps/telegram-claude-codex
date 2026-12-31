@@ -16,33 +16,21 @@ import { Cause, Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
 
 import { runChatQuery } from "./lib/chat-query";
 import { buildSnapshot } from "./lib/chat-snapshot";
-import { DbCliLive, quietLogger } from "./lib/db-cli";
+import { DbCliLive, quietLogger, readFlag } from "./lib/db-cli";
 import { factTools, queryTool } from "./lib/group-memory-tools";
 import { ownerZone, ownerZoneText } from "./lib/owner-zone";
 
-const option = (name: string): string | undefined => {
-  const index = process.argv.indexOf(name);
-  let value: string | undefined;
-  if (index !== -1) {
-    value = process.argv.at(index + 1);
-  }
-  return value;
-};
-
-const chatArg = option("--chat");
-const actorArg = option("--actor");
-const currentChatId = Schema.decodeUnknownSync(Schema.NumberFromString)(
-  chatArg
-);
+const chatArg = readFlag(process.argv, "--chat");
+const actorArg = readFlag(process.argv, "--actor");
+const chatId = Schema.decodeUnknownSync(Schema.NumberFromString)(chatArg);
 const actorId =
   actorArg === undefined
     ? undefined
     : Schema.decodeUnknownSync(Schema.NumberFromString)(actorArg);
 
-if (!Number.isSafeInteger(currentChatId)) {
+if (!Number.isSafeInteger(chatId)) {
   throw new TypeError("Expected --chat <id>");
 }
-const chatId = currentChatId;
 
 /**
  * The repositories over the bot database. This process speaks JSON-RPC on
@@ -129,6 +117,8 @@ const UpdateFactArgs = Schema.Struct({
 });
 const DeleteFactArgs = Schema.Struct({ fact_id: Schema.Number });
 
+const BLANK_FACT = "kind and content must not be blank";
+
 const canTouchFact = async (factId: number) => {
   const fact = await memory((repo) => repo.getFact(factId));
   if (Option.isNone(fact)) {
@@ -152,7 +142,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       ownerZoneText(
         await runtime.runPromise(
           ownerZone({
-            defaultTz: option("--default-tz"),
+            defaultTz: readFlag(process.argv, "--default-tz"),
             stored: SettingsRepo.use((settings) => settings.get("default_tz")),
           })
         ),
@@ -188,7 +178,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const content = input.content.trim();
         const kind = input.kind.trim();
         if (content.length === 0 || kind.length === 0) {
-          throw new Error("kind and content must not be blank");
+          throw new Error(BLANK_FACT);
         }
         const fact = {
           chatId,
@@ -209,6 +199,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           id: input.fact_id,
           kind: input.kind?.trim(),
         };
+        if (patch.content === "" || patch.kind === "") {
+          throw new Error(BLANK_FACT);
+        }
         const updated = await memory((repo) => repo.updateFact(patch));
         return jsonResult(Option.getOrUndefined(updated));
       }

@@ -11,8 +11,8 @@ import { Effect } from "effect";
 
 import { isPluginSkill } from "./bot-skills";
 import type { ClaudeAgents } from "./claude-agents";
-import { claudeLog } from "./claude-log";
 import { ProviderCrashed } from "./errors";
+import { claudeLog } from "./log-sink";
 import { summarizeTool } from "./tool-summary";
 import type { AgentEvent, CompactEvent } from "./types";
 
@@ -35,6 +35,7 @@ const ALLOWED_SKILLS = new Map<string, readonly string[]>([
   ["2.1.330", ["design", "doctor", "plugin-authoring"]],
   ["2.1.341", ["design", "doctor", "plugin-authoring"]],
   ["2.1.354", ["doctor", "plugin-authoring"]],
+  ["2.1.358", ["doctor", "plugin-authoring"]],
 ]);
 
 /** CLI versions already warned about, so the warning shows once each. */

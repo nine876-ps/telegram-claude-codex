@@ -49,14 +49,6 @@ import type { RunnerDeps, TaskOutcome } from "./runner";
 import { RELOAD_INTERVAL_MS, createScheduler } from "./scheduler";
 import { checkTaskCompleted } from "./verdict";
 
-export type { TaskOutcome } from "./runner";
-export type { TaskScheduler } from "./scheduler";
-export {
-  RELOAD_INTERVAL_MS,
-  schedulable,
-  scheduleSignature,
-} from "./scheduler";
-
 /**
  * How one fire was asked for: the "run now" button, the delayed retry, or
  * the boot's continuation of a fire the restart cut (`resumes`, its park
@@ -98,10 +90,7 @@ interface FireRequest {
 }
 
 /** One delayed recovery attempt for a failed recurring task. */
-const MILLISECONDS_PER_MINUTE = 60_000;
-const TASK_RETRY_DELAY_MINUTES = 7;
-export const TASK_RETRY_DELAY_MS =
-  TASK_RETRY_DELAY_MINUTES * MILLISECONDS_PER_MINUTE;
+const TASK_RETRY_DELAY = "7 minutes";
 
 /**
  * Composition root of the recurring-task feature: the cron loop, the ways a
@@ -144,15 +133,15 @@ const scriptCode = (task: TaskEntry) =>
 
 /** Replay a script task's code, or say why Executor could not be reached. */
 const executeScript = async (task: TaskEntry) => {
-  const target = await runtime.runPromise(readExecutorTarget);
-  if (target === undefined) {
+  const mcp = await runtime.runPromise(readExecutorTarget);
+  if (mcp === undefined) {
     return {
       kind: "failed" as const,
       message:
         "Executor is not configured (EXECUTOR_MCP_URL, EXECUTOR_API_KEY)",
     };
   }
-  return await runExecutorScript({ code: scriptCode(task), target });
+  return await runExecutorScript({ code: scriptCode(task), mcp });
 };
 
 /**
@@ -585,7 +574,7 @@ export const createTaskScheduler = Effect.fnUntraced(function* (
     };
     armRetry(
       taskId,
-      Effect.sleep(TASK_RETRY_DELAY_MS).pipe(
+      Effect.sleep(TASK_RETRY_DELAY).pipe(
         Effect.andThen(
           Effect.sync(() => {
             deps.pendingWork
@@ -892,7 +881,6 @@ export const createTaskScheduler = Effect.fnUntraced(function* (
   // The wired `fire` replaces the scheduler's own so a handler can force a run.
   return {
     fire,
-    jobIds: scheduler.jobIds,
     nextRun: scheduler.nextRun,
     reload,
     start,

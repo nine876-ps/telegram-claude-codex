@@ -35,7 +35,6 @@ export { isModelTier, MODEL_TIERS, type ModelTier } from "@workspace/env/bot";
  */
 export const ROUTED_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 
-/** The efforts the router picks between, lightest first. */
 export type RoutedEffort = (typeof ROUTED_EFFORTS)[number];
 
 /** Narrows a stored effort id to the router's scale; "default" and junk fall out. */
@@ -346,6 +345,15 @@ export interface RunImage {
   mimeType: (typeof RUN_IMAGE_TYPES)[number];
 }
 
+/** The voice note behind a run's message, for a model that takes audio. */
+export interface RunAudio {
+  /** The recording as Telegram made it, base64. */
+  data: string;
+  mimeType: "audio/ogg";
+  /** Whether the prompt holds its transcript too. */
+  transcribed: boolean;
+}
+
 /**
  * What a run started from a group gets, whoever sent it: web search plus a
  * current-chat-only memory interface — no filesystem writes, account tools or
@@ -455,6 +463,11 @@ export interface RunOptions extends RunKey {
    * and hands over the bytes, never a path or a URL.
    */
   images?: readonly RunImage[];
+  /**
+   * The recording the message was spoken in. A provider whose model takes no
+   * audio leaves it out and runs on the transcript in `prompt` alone.
+   */
+  audio?: RunAudio;
   projectDir: string;
   prompt: string;
   sessionId?: string;
@@ -529,7 +542,6 @@ export interface ProviderCapabilities {
   compaction: boolean;
   cost: boolean;
   planMode: boolean;
-  thinking: boolean;
 }
 
 /**
@@ -778,6 +790,11 @@ export type AgentProvider = ProviderSpec & {
    * one of its own, else undefined, which means `defaultModel`.
    */
   resolveStored: (model: string) => string | undefined;
+  /**
+   * Whether `model` hears a run's recording (`RunOptions.audio`), by the
+   * account's own model list. Absent on a provider that passes none on.
+   */
+  hearsAudio?: (model: string) => boolean;
   /** Selectable reasoning-effort levels (no sentinel; the default is marked via `defaultEffort`). */
   effortLevels: Choice[];
   /**
